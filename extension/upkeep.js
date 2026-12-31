@@ -232,7 +232,7 @@ export function onListing(seen, { id = '', yourListingsUrl = '', namesakes = 0 }
 // Whether a take-down's listing page says it is gone: Marketplace shows "isn't available" on the listing's own address
 // and no name. That is a hint only. A page can say this for other reasons (a block, an error, a page still loading), so
 // it never finishes the item: the person confirms with I took it down. Only a known id counts.
-const REMOVED_NOTE = 'This listing is no longer shown on Marketplace. If you deleted it or marked it sold, click I took it down.';
+const REMOVED_NOTE = "This page says the listing isn't available. If you deleted it or marked it sold, click I took it down; if it is still listed, reload the page.";
 export function removedOwnListing(seen, id) {
   return Boolean(id && seen && seen.matchesId && seen.unavailable && !seen.matchesName);
 }

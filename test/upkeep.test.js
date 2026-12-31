@@ -2667,8 +2667,8 @@ test('a last-scan read still in flight when another To do item starts writes no 
 
 // A take-down whose listing was deleted (the Delete button, which the person clicks): Marketplace keeps the listing's
 // address and says it isn't available, with no name or price, so onListing cannot match it and the take-down check
-// never ran (critic finding 1, demo). removedOwnListing lets that page through, only for a known id.
-test('a deleted listing counts as the take-down\'s own page only when its id is known and in the address', () => {
+// never ran (critic finding 1, demo). removedOwnListing only selects the note for that page, and only for a known id.
+test('removedOwnListing selects the removed-listing note only when its id is known and in the address', () => {
   const removed = { matchesId: true, matchesName: false, matchesPrice: false, matchesVin: false, unavailable: true, sold: false, url: 'https://www.facebook.com/marketplace/item/111/' };
   assert.equal(onListing(removed, { id: '111', yourListingsUrl: YOURS }), false, 'onListing alone cannot see a deleted page');
   assert.equal(removedOwnListing(removed, '111'), true);
