@@ -296,7 +296,8 @@ try {
 
   // ---- 5. The person clicks Publish (the test stands in for the salesperson) ----
   await fb.click('#publish');
-  await panel.waitForSelector('#detected', { timeout: 15000 });
+  // wait for the result, not for the banner: the banner first says "is reading it" and is replaced when the read is done (CI, 15b76d9)
+  await panel.waitForFunction(() => /Looks like it posted/.test(document.getElementById('detected')?.textContent || ''), null, { timeout: 15000 });
   assert.match(await panel.textContent('#detected'), /Looks like it posted/);
   assert.equal(await panel.inputValue('#listingUrl'), `${marketOrigin}/marketplace/item/424242/`);
   await panel.click('#confirmPosted');
