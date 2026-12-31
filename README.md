@@ -11,7 +11,7 @@ A Chrome extension for dealership salespeople. It reads your dealership website'
 `desktop/` packages Lot Current as one Windows file. Double-click it and it opens in its own window: no Chrome, extension, Node or server to install. This version runs on a built-in practice dealership and practice listing form with sample data. It does not read a real dealer website, does not open Facebook, and forgets everything when closed.
 
 - **Get it:** the `LotCurrent-windows` artifact of a green CI run (GitHub sign-in needed), or build it: `npm ci`, then in `desktop/` run `npm ci` and `npm run dist:win`. It is not signed, so Windows may show "Windows protected your PC": More info, then Run anyway.
-- **How it works:** an Electron window serves the bundled pages from the computer itself and refuses every other network request (`desktop/lib/guard.cjs`). The posting logic is the extension's own, unchanged; `desktop/ui/` arranges it as an application, and `desktop/scripts/wording.mjs` gives the copies the app's own words.
+- **How it works:** an Electron window serves the bundled pages from the computer itself and refuses every other network request (`desktop/lib/guard.cjs`). The posting logic is the extension's own; `desktop/ui/` arranges it as an application, and `desktop/scripts/wording.mjs` gives the copies the app's own words.
 - **How it is checked:** `demo/drive.mjs` walks the whole flow on both practice dealerships and counts every click on Publish, Update, Mark as sold and Delete, so a click the person did not make fails it. CI runs it in the window and again in the packaged file, on Windows.
 - **Record a demo:** [docs/desktop-recording.md](docs/desktop-recording.md).
 

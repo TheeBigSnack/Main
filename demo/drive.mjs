@@ -228,6 +228,11 @@ try {
   assert.equal(await publishClicks(), 0, 'the extension must not publish');
   await shot(page, 'drive-04-form-filled.png', { fullPage: true });
 
+  if (inApp) { // the inventory reads the practice website's tab, so only the other tabs can be closed
+    assert.equal(await page.locator('.tabbtn[data-tab="1"] .x').isVisible(), false);
+    assert.equal(await page.locator('.tabbtn[data-tab="2"] .x').isVisible(), true);
+  }
+
   // ---- 4. The person clicks Publish; the panel notices the listing page; the post is recorded ----
   await tab(2).locator('#publish').click();
   await panel.locator('#detected').waitFor({ timeout: 15000 });
@@ -377,6 +382,7 @@ try {
     await page.click('[data-go="settings"]');
     await popup.locator('.settings').first().waitFor();
     await shot(page, 'drive-13b-settings.png');
+    assert.doesNotMatch(await text(popup.locator('.panel')), /every 3 hours/, 'the practice version runs no timer, so it promises none');
   }
 
   // ---- 11. Reset: everything back to the start ----
@@ -468,12 +474,12 @@ try {
     return pattern;
   });
   await panel.locator('button[data-post-vin="1FMSAMPL5JU000205"]').click(); // Post on the Escape
-  await panel.locator('#status').filter({ hasText: /Not allowed, so Lot Current can't read .* from the (side|post) panel/ }).waitFor();
+  await panel.locator('#status').filter({ hasText: inApp ? /Not allowed, so Lot Current can't read the website from the post panel/ : /Not allowed, so Lot Current can't read .* from the side panel/ }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.__lotSyncHub.permissionRequests), [[sitePattern]], 'asked for the website only, from the click');
   assert.equal(await panel.locator('#panelReady').count(), 1, 'nothing was started');
   await page.evaluate(() => { window.__lotSyncHub.permissionAnswer = true; }); // this time the person allows it
   await panel.locator('#panelRescan').click();
-  await panel.locator('#status').filter({ hasText: /^Rescanned (\S+|the website): \d+ used cars?\./ }).waitFor({ timeout: 30000 });
+  await panel.locator('#status').filter({ hasText: inApp ? /^Rescanned the website: \d+ used cars?\./ : /^Rescanned \S+: \d+ used cars?\./ }).waitFor({ timeout: 30000 });
   assert.deepEqual(await page.evaluate(() => window.__lotSyncHub.permissionRequests), [[sitePattern], [sitePattern]]);
   assert.match(await text(panel.locator('#panelMeta')), /5 ready to post/);
   await shot(page, 'drive-16b-panel-list.png');

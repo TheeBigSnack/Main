@@ -109,6 +109,8 @@ body[data-screen="inventory"] .tabstrip { display: none; }
 .tabbtn:hover { color: var(--text); }
 .tabbtn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .tabbtn .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* the practice website stays open: the inventory reads it, so closing it would break every rescan */
+.tabbtn[data-tab="1"] .x { display: none; }
 .tabbtn .x { border: 0; padding: 0 3px; background: none; color: inherit; line-height: 1; }
 
 .post { flex: 0 0 400px; border-left: 1px solid var(--line); transition: box-shadow 0.3s; }

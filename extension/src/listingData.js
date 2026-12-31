@@ -492,7 +492,7 @@ export function locationQuery(dealer = {}) {
 
 // Which of Facebook's location suggestions may be picked: one that names the
 // city together with the state (either spelling). There are several
-// Waynesburgs; the first live run picked the one in Ohio. `strict` means the
+// towns of that name; the first live run picked the one in Ohio. `strict` means the
 // state (or ZIP) is known, so the first matching suggestion is safe to take.
 export function locationExpect(dealer = {}) {
   const city = String(dealer.city || '').trim();

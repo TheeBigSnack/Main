@@ -45,7 +45,7 @@ export function probeSiteInPage() {
       } catch (e) { /* not JSON, try the next one */ }
     }
     // a street and its town: with a comma between them, or with the street's own suffix (Street, Ave, Rd ...) ending the street, so
-    // "100 Main Street Waynesburg, PA" reads as street "100 Main Street" and town "Waynesburg"
+    // "100 Main Street Springfield, PA" reads as street "100 Main Street" and town "Springfield"
     const ADDRESS = /(\d{1,6}\s+[A-Za-z0-9 .'-]{3,60}?),\s*([A-Za-z .'-]{2,40}),\s*([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b|(\d{1,6}\s+[A-Za-z0-9 .'-]{3,60}?\s(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Blvd|Boulevard|Hwy|Highway|Pike|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Rt|Route)\.?)\s+([A-Za-z .'-]{2,40}),\s*([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b/g;
     // a page that gives two or more different addresses (several stores) does not say which is the dealership's, so none is read
     const addresses = new Map();

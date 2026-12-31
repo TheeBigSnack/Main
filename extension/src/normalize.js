@@ -209,8 +209,8 @@ export function shortLocation(location, allLocations = null) {
   return own || name;
 }
 
-// Letters and digits only, lower case, so "Ron Lewis CDJR - Waynesburg",
-// "RON LEWIS CDJR WAYNESBURG" and the host ronlewiscdjrwaynesburg.com all
+// Letters and digits only, lower case, so "Example Motors - Springfield",
+// "EXAMPLE MOTORS SPRINGFIELD" and the host examplemotorsspringfield.com all
 // compare on the same footing.
 const compact = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 // A part this short ("GMC", "Kia") sits inside too many other words to count as found.
