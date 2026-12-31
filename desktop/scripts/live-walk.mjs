@@ -52,16 +52,19 @@ function standIn(context, folder) {
         setAudioMuted() {}, setWindowOpenHandler() {}, isCrashed: () => false,
         on: (name, fn) => { handlers[name] = fn; }, off: (name) => { delete handlers[name]; },
         async loadURL(url) {
-          this.page ||= await context.newPage();
-          let res;
-          try { res = await this.page.goto(url); } catch (e) { throw Object.assign(new Error(String(e.message).replace('net::', '')), {}); }
-          if (handlers['did-navigate']) handlers['did-navigate']({}, url, res ? res.status() : 0);
+          if (!this.page) {
+            this.page = await context.newPage();
+            this.page.on('response', (r) => { if (r.request().isNavigationRequest() && r.frame() === this.page.mainFrame() && r.status() !== 302 && handlers['did-navigate']) handlers['did-navigate']({}, r.url(), r.status()); });
+          }
+          try { await this.page.goto(url); } catch (e) { throw Object.assign(new Error(String(e.message).replace('net::', '')), {}); }
         },
         getURL() { return this.page.url(); },
         executeJavaScript(code) { return this.page.evaluate(code); },
       };
       this.on = () => {};
     }
+    show() {}
+    hide() {}
     destroy() { if (this.webContents.page) this.webContents.page.close(); }
   }
   const ses = { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {}, webRequest: { onBeforeRequest() {} }, fetch };
@@ -102,7 +105,7 @@ async function openApp() {
   const store = createStore(data);
   const page = await context.newPage();
   const pack = (r) => (r.ok ? { ...r, body: Buffer.from(r.body).toString('base64') } : r);
-  const answers = { saved: () => store.read(), save: (d) => store.write(d), open: (l) => website.open(l), run: (s, a) => website.run(s, a), fetch: async (u, i) => pack(await website.request(u, i)), forget: (how) => { website.close(); if (!(how && how.keepSaved)) store.clear(); }, openLink: () => true, notify: () => {} };
+  const answers = { saved: () => store.read(), save: (d) => store.write(d), open: (l) => website.open(l), letPersonAnswer: () => website.letPersonAnswer(), run: (s, a) => website.run(s, a), fetch: async (u, i) => pack(await website.request(u, i)), forget: (how) => { website.close(); if (!(how && how.keepSaved)) store.clear(); }, openLink: () => true, notify: () => {} };
   await page.exposeFunction('__app', (name, args) => answers[name](...args));
   await page.addInitScript((names) => {
     if (window !== window.top) return;
@@ -121,7 +124,11 @@ const mock = await startMockSite();
 const siteUrl = `http://127.0.0.1:${mock.address().port}/used-vehicles/`;
 const scenario = (name) => fetch(new URL(`/scenario?name=${name}`, siteUrl));
 await scenario('day1');
-const empty = createServer((req, res) => { res.writeHead(req.url === '/gone' ? 403 : 200, { 'content-type': 'text/html' }); res.end('<title>Bakery</title><h1>Bread</h1>'); });
+const empty = createServer((req, res) => {
+  if (req.url === '/ask') { res.writeHead(403, { 'content-type': 'text/html' }); return res.end(`<title>Check</title><button id="person" onclick="location.href='${siteUrl}'">I am a person</button>`); }
+  res.writeHead(req.url === '/gone' ? 404 : 200, { 'content-type': 'text/html' });
+  return res.end('<title>Bakery</title><h1>Bread</h1>');
+});
 await new Promise((ok) => empty.listen(0, '127.0.0.1', ok));
 const emptyUrl = `http://127.0.0.1:${empty.address().port}/`;
 
@@ -153,7 +160,7 @@ try {
   await page.click('#startEngine');
   assert.match(await state(), /Add your name and role/);
   await page.fill('#yourName', 'Sam');
-  for (const [link, why] of [['https://www.facebook.com/marketplace', /Facebook link/], ['https://192.168.1.1/', /doesn't look like a dealership/], [emptyUrl + 'gone', /turned Lot Current away \(403\)/], [emptyUrl, /can't read the cars on this page/]]) {
+  for (const [link, why] of [['https://www.facebook.com/marketplace', /Facebook link/], ['https://192.168.1.1/', /doesn't look like a dealership/], [emptyUrl + 'gone', /no page at that link/], [emptyUrl, /can't read the cars on this page/]]) {
     await page.fill('#siteLink', link);
     await page.click('#startEngine');
     await stateIs(why);
@@ -162,11 +169,15 @@ try {
   }
   await shot('live-02-refused.png');
 
-  // ---- 2. The key turns, the lot is read ----
-  await page.fill('#siteLink', siteUrl);
+  // ---- 2. The website asks who is there; the person answers it, the key has turned, the lot is read ----
+  await page.fill('#siteLink', emptyUrl + 'ask');
   await page.click('#startEngine');
   await page.waitForFunction(() => document.getElementById('hand').style.visibility === 'visible');
   for (const [n, ms] of [['a-hand', 900], ['b-carry', 500], ['c-turn', 700]]) { await page.waitForTimeout(ms); await shot(`live-03${n}.png`); }
+  await stateIs(/wants to check who's visiting/);
+  const browser = page.context().browser();
+  const asks = (browser && browser.contexts().length ? browser.contexts() : [page.context()]).flatMap((c) => c.pages()).find((p) => /\/ask$/.test(p.url()));
+  await asks.click('#person'); // the person
   await stateIs(/It's running/);
   await page.waitForTimeout(1000);
   await shot('live-04-running.png');

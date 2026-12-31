@@ -69,7 +69,11 @@ export function createLive({ show }) {
   }
 
   async function connect(link, saved) {
-    const opened = await app.open(link);
+    let opened = await app.open(link);
+    if (!opened.ok && opened.person) {
+      say("The website wants to check who's visiting. Its page is open in another window: answer what it asks, or close that window if it says you're blocked.");
+      opened = await app.letPersonAnswer();
+    }
     if (!opened.ok) throw new Error(opened.error);
     const { adapter, service, page } = await findReader();
     site = { url: opened.url, origin: opened.origin, name: (page && page.name) || new URL(opened.url).host.replace(/^www\./, '') };

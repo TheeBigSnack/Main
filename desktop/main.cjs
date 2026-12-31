@@ -82,6 +82,7 @@ function answerRequests(origin) {
   answer('saved', () => store.read());
   answer('save', (data) => store.write(data));
   answer('open', (link) => website.open(link));
+  answer('letPersonAnswer', () => website.letPersonAnswer());
   answer('run', (source, args) => website.run(source, args));
   answer('fetch', (url, init) => website.request(url, init));
   answer('forget', (how) => { website.close(); if (!(how && how.keepSaved)) store.clear(); });

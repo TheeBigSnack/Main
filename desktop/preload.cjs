@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('lotCurrentDesktop', {
   saved: () => ipcRenderer.invoke('lot:saved'),
   save: (data) => ipcRenderer.invoke('lot:save', data),
   open: (link) => ipcRenderer.invoke('lot:open', link),
+  letPersonAnswer: () => ipcRenderer.invoke('lot:letPersonAnswer'),
   run: (source, args) => ipcRenderer.invoke('lot:run', source, args),
   fetch: (url, init) => ipcRenderer.invoke('lot:fetch', url, init),
   forget: (how) => ipcRenderer.invoke('lot:forget', how),

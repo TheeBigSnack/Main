@@ -6,8 +6,9 @@
 // extension/src/scan.js). They read; they click nothing.
 //
 // It presents itself as what it is: no changed user agent, no waiting to look
-// human, no way round a website that turns it away. That website's answer is
-// reported to the person instead.
+// human, no way round a website that turns it away. A website that stops a
+// visit to check who is there is shown to the person, who answers it or not;
+// the app only waits (letPersonAnswer).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,6 +17,9 @@ const guard = require('./guard.cjs');
 const LOAD_MS = 45 * 1000;
 const RUN_MS = 60 * 1000;
 const FETCH_MS = 60 * 1000;
+const SETTLE_MS = 8 * 1000; // a page that answers 403 while it checks a browser moves on by itself in a few seconds
+const PERSON_MS = 3 * 60 * 1000;
+const MAY_BE_A_CHECK = [401, 403, 429, 503];
 const MAX_BYTES = 30 * 1024 * 1024;
 
 const within = (ms, work, message) => {
@@ -89,6 +93,7 @@ function createWebsite({ BrowserWindow, session, appFolder, testSite = false }) 
     siteSession();
     win = new BrowserWindow({
       show: false,
+      autoHideMenuBar: true,
       width: 1366,
       height: 900,
       webPreferences: { partition: 'persist:website', contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, backgroundThrottling: false },
@@ -118,8 +123,41 @@ function createWebsite({ BrowserWindow, session, appFolder, testSite = false }) 
     } finally {
       if (win) wc.off('dom-ready', onDom);
     }
-    if (status >= 400) throw new Error(whyTurnedAway(status));
+    if (MAY_BE_A_CHECK.includes(status)) await answered(SETTLE_MS);
+    if (status >= 400) throw Object.assign(new Error(whyTurnedAway(status)), { person: MAY_BE_A_CHECK.includes(status) });
     current = wc.getURL();
+  }
+
+  // Waits for the page to move on to one that is not an error, or the time or the window to run out.
+  async function answered(ms) {
+    for (let waited = 0; waited < ms && win && !(status > 0 && status < 400); waited += 250) await new Promise((ok) => setTimeout(ok, 250));
+    if (win && status > 0 && status < 400) await new Promise((ok) => setTimeout(ok, 1500)); // its own scripts
+  }
+
+  async function opened() {
+    if (new URL(current).pathname === '/') {
+      const used = await win.webContents.executeJavaScript(`(${findUsedPage})()`);
+      if (used) await load(used);
+    }
+    return { ok: true, url: current, origin: new URL(current).origin };
+  }
+  const refused = (e) => ({ ok: false, error: String((e && e.message) || e), person: Boolean(e && e.person) });
+
+  // The website stopped the visit: its page is shown, and the person deals with it. Nothing is clicked or filled in for them.
+  async function letPersonAnswer() {
+    if (!win) return { ok: false, error: 'No website is open.' };
+    const was = status;
+    win.show();
+    await answered(PERSON_MS);
+    const good = win && status > 0 && status < 400;
+    if (win) win.hide();
+    if (!good) return { ok: false, error: whyTurnedAway(was) };
+    try {
+      current = win.webContents.getURL();
+      return await opened();
+    } catch (e) {
+      return refused(e);
+    }
   }
 
   async function open(link) {
@@ -127,13 +165,9 @@ function createWebsite({ BrowserWindow, session, appFolder, testSite = false }) 
     if (!read.ok) return read;
     try {
       await load(read.url);
-      if (new URL(current).pathname === '/') {
-        const used = await win.webContents.executeJavaScript(`(${findUsedPage})()`);
-        if (used) await load(used);
-      }
-      return { ok: true, url: current, origin: new URL(current).origin };
+      return await opened();
     } catch (e) {
-      return { ok: false, error: String((e && e.message) || e) };
+      return refused(e);
     }
   }
 
@@ -174,7 +208,7 @@ function createWebsite({ BrowserWindow, session, appFolder, testSite = false }) 
     current = '';
   }
 
-  return { open, run, request, close, get url() { return current; } };
+  return { open, letPersonAnswer, run, request, close, get url() { return current; } };
 }
 
 module.exports = { createWebsite, isReader, readerSources, whyItFailed, whyTurnedAway };
