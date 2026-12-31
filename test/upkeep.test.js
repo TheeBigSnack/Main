@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { readListingInPage, fillPriceInPage } from '../extension/facebook/fillForm.js';
 import { LISTING_SIGNS } from '../extension/facebook/listingSigns.js';
 import { FORM_MAP } from '../extension/facebook/formMap.js';
-import { onListing, listingIdFrom, startUpkeep, endUpkeep, up, namesakesOf, namesakesNow, offTargetNote, unreadTabNote, upkeepHtml, handleUpkeepClick } from '../extension/upkeep.js';
+import { onListing, removedOwnListing, listingIdFrom, startUpkeep, endUpkeep, up, namesakesOf, namesakesNow, offTargetNote, unreadTabNote, upkeepHtml, handleUpkeepClick } from '../extension/upkeep.js';
 import { noteTakenDown, takenDownList } from '../extension/src/takenDown.js';
 import { siteKeys, GLOBAL_KEYS } from '../extension/src/storageKeys.js';
 import { sessionFromTokenResponse } from '../extension/src/account.js';
@@ -2663,4 +2663,18 @@ test('a last-scan read still in flight when another To do item starts writes no 
   } finally {
     await endRaceRig(r);
   }
+});
+
+// A take-down whose listing was deleted (the Delete button, which the person clicks): Marketplace keeps the listing's
+// address and says it isn't available, with no name or price, so onListing cannot match it and the take-down check
+// never ran (critic finding 1, demo). removedOwnListing lets that page through, only for a known id.
+test('a deleted listing counts as the take-down\'s own page only when its id is known and in the address', () => {
+  const removed = { matchesId: true, matchesName: false, matchesPrice: false, matchesVin: false, unavailable: true, sold: false, url: 'https://www.facebook.com/marketplace/item/111/' };
+  assert.equal(onListing(removed, { id: '111', yourListingsUrl: YOURS }), false, 'onListing alone cannot see a deleted page');
+  assert.equal(removedOwnListing(removed, '111'), true);
+  assert.equal(removedOwnListing(removed, ''), false, 'with no known id nothing is matched');
+  assert.equal(removedOwnListing({ ...removed, matchesId: false }, '111'), false, 'another listing\'s address does not count');
+  assert.equal(removedOwnListing({ ...removed, matchesName: true }, '111'), false, 'a page that still shows the name is onListing\'s to judge');
+  assert.equal(removedOwnListing({ ...removed, unavailable: false }, '111'), false, 'a page that does not say it is gone is not removed');
+  assert.equal(removedOwnListing(null, '111'), false);
 });

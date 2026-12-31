@@ -229,6 +229,13 @@ export function onListing(seen, { id = '', yourListingsUrl = '', namesakes = 0 }
   return Boolean(seen.matchesName && seen.matchesPrice);
 }
 
+// Whether a take-down's listing has been removed: Marketplace shows "isn't available" on the listing's own address and
+// no name or price, so onListing cannot match it. Only a known id counts, so the page is this car's listing and not
+// another one; the take-down check then reads the change from the page's baseline as it does for a live page.
+export function removedOwnListing(seen, id) {
+  return Boolean(id && seen && seen.matchesId && seen.unavailable && !seen.matchesName);
+}
+
 // What the poll says when it cannot read the listing tab (executeScript failed): a tab that has moved off Marketplace
 // is said so, since Lot Current reads a listing only on a Marketplace page; a tab on Marketplace is read again on the
 // next tick (''). Chrome hides a tab's address outside the Marketplace permission, so with no address the words say
@@ -276,7 +283,7 @@ async function poll(ctx) {
     const namesakes = id ? 0 : await namesakesNow();
     if (stale() || over()) return; // an item started, or finished, while the posted list was read: this read is not its
     up.seen = seen;
-    const onTarget = onListing(seen, { id, yourListingsUrl: map.yourListingsUrl, namesakes });
+    const onTarget = onListing(seen, { id, yourListingsUrl: map.yourListingsUrl, namesakes }) || (up.kind === 'takeDown' && removedOwnListing(seen, id));
     // the car's own listing page, found by its name and price: its id is what counts from now on
     if (onTarget && !id) up.listingId = listingIdFrom(seen.url, map.listingUrlPattern);
     if (!up.baseline || up.baseline.url !== seen.url) {
@@ -475,7 +482,8 @@ export function endUpkeep() {
 export function upkeepHtml() {
   const title = up.kind === 'price' ? `Update the price: ${esc(up.name)}` : `Take down: ${esc(up.name)}`;
   const error = up.error ? `<div class="banner bad">${esc(up.error)}</div>` : '';
-  const note = up.note && up.status !== 'stopped' && up.status !== 'finding' ? `<p class="hint" id="upkeepNote">${esc(up.note)}</p>` : '';
+  // a done item's note is the banner's own sentence, so it is not written a second time under the banner
+  const note = up.note && up.status !== 'stopped' && up.status !== 'finding' ?`<p class="hint" id="upkeepNote">${esc(up.note)}</p>` : '';
   // Facebook's saved-car alerts are for a price that goes down, so the line is said only then
   const saversLine = up.listedPrice && up.price < up.listedPrice ? ' Facebook can let people who saved this car know about the new price; Lot Current doesn\'t.' : '';
   let body = '';

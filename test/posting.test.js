@@ -877,7 +877,8 @@ test('listing upkeep only reads the listing page and fills the Price box; the pe
   assert.ok(injections === 2 && injections === known, `upkeep.js may inject only the price filler and the listing reader (${injections} vs ${known})`);
   assert.ok(!/\.click\(|['"`]click['"`]|files:\s*\[|chrome\.debugger|tabs\.sendMessage|\.submit\s*\(|requestSubmit|tabs\.remove/i.test(src), 'upkeep.js must not click, close tabs or submit');
   // nothing is filled or ticked off unless the page is this car's listing (onListing, tested in upkeep.test.js)
-  assert.match(src, /const onTarget = onListing\(seen, \{ id, yourListingsUrl: map\.yourListingsUrl, namesakes \}\);/);
+  // a take-down's listing that was removed also counts (removedOwnListing, a take-down only: no price is filled on it)
+  assert.match(src, /const onTarget = onListing\(seen, \{ id, yourListingsUrl: map\.yourListingsUrl, namesakes \}\) \|\| \(up\.kind === 'takeDown' && removedOwnListing\(seen, id\)\);/);
   assert.match(src, /const namesakes = id \? 0 : await namesakesNow\(\);/, 'other posted cars of this name are counted whenever no id is known');
   assert.doesNotMatch(src, /matchesId \|\| seen\.matchesName/, 'a name alone never stands in for a known listing id');
   assert.match(src, /if \(!onTarget\) return;/);

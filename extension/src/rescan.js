@@ -506,8 +506,10 @@ export function diffScans(prev, curr, { posted = {}, confirm = null, basis = 'we
 
     // Price: posted cars compare with the price on the Marketplace listing
     // (on its own basis, postedBasis), everything else with the last scan.
+    // A posted car raised under Take down (sale-pending, or no longer pre-owned) has no price item: the take-down is its item.
+    const takenDown = Boolean(held) || Boolean(mine && now.decision === DECISION.SKIP);
     const was = mine ? posted[vin].price : before ? basisPrice(before, basis) : undefined;
-    if (was !== undefined) {
+    if (was !== undefined && !takenDown) {
       if (was && !nowPrice) {
         out.needsALook.push({ vin, name: now.name, stock: now.stock, url: now.url, yours: mine, text: `Website no longer shows a price (${now.priceLabel || 'call for price'})` });
       } else if (was && nowPrice && was !== nowPrice) {
