@@ -20,7 +20,7 @@
 import { chromium } from 'playwright';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { startServer } from './serve.mjs';
 
@@ -32,10 +32,26 @@ const shot = (page, name, opts = {}) => page.screenshot({ path: join(shots, name
 const DEFAULT_CHROME = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
 const executablePath = process.env.LOTSYNC_CHROME || (existsSync(DEFAULT_CHROME) ? DEFAULT_CHROME : undefined);
 
-const server = await startServer({ port: 0 });
-const url = `http://127.0.0.1:${server.address().port}/demo/`;
-const browser = await chromium.launch({ executablePath, headless: true });
-const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+// LOTSYNC_DESKTOP=<the desktop/ folder> runs this same walk inside the desktop
+// window (desktop/main.cjs), which serves the bundled copy of the sandbox,
+// instead of a Chromium tab on the repository's copy. Everything else is the same.
+const desktopDir = process.env.LOTSYNC_DESKTOP || '';
+let server = null;
+let url;
+let page;
+let browser;
+if (desktopDir) {
+  const { launchDesktop } = await import(pathToFileURL(join(desktopDir, 'scripts', 'launch.mjs')).href);
+  const desktop = await launchDesktop(desktopDir);
+  url = desktop.url;
+  page = desktop.page;
+  browser = { close: () => desktop.app.close() };
+} else {
+  server = await startServer({ port: 0 });
+  url = `http://127.0.0.1:${server.address().port}/demo/`;
+  browser = await chromium.launch({ executablePath, headless: true });
+  page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+}
 
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -466,5 +482,5 @@ try {
   throw e;
 } finally {
   await browser.close();
-  server.close();
+  if (server) server.close();
 }

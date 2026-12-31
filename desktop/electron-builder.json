@@ -1,0 +1,28 @@
+{
+  "appId": "com.lotcurrent.desktop",
+  "productName": "Lot Current",
+  "copyright": "Lot Current",
+  "directories": {
+    "output": "dist"
+  },
+  "files": [
+    "main.cjs",
+    "lib/**/*",
+    "build/app/**/*",
+    "package.json"
+  ],
+  "asar": false,
+  "npmRebuild": false,
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "signAndEditExecutable": false
+  },
+  "portable": {
+    "artifactName": "LotCurrent-${version}-windows-x64.exe"
+  }
+}

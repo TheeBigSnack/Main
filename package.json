@@ -23,6 +23,7 @@
     "check-deploy": "node scripts/check-deploy.mjs",
     "stripe-setup": "node scripts/stripe-setup.mjs",
     "test:demo": "node demo/drive.mjs",
+    "test:desktop": "node desktop/scripts/check.mjs",
     "test:a11y": "node scripts/a11y.mjs",
     "test:site": "node scripts/site-check.mjs",
     "test:e2e": "node scripts/e2e-all.mjs",
