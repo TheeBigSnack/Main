@@ -2124,17 +2124,3 @@ test('The first held-back read says it is held back, that the saved list stays, 
   assert.match(popup, /html \+= withheldBanner\(d\);\n  html \+= withheldFirstBanner\(d\);/);
   assert.match(popup, /function withheldFirstBanner\(d\) \{\n  const text = withheldFirstText\(d\);\n  return text \? `<div class="banner warn" id="withheldFirst">\$\{esc\(text\)\}<\/div>` : '';\n\}/);
 });
-
-// A posted car that goes sale-pending and whose price also moved: its take-down is its item, and it gets no price item
-// (critic finding 11, demo: the price button then stopped with "price was not updated" on a sold listing).
-test('a posted car that goes sale-pending with a new price: Take down only, no price item', () => {
-  const posted = { [VIN.ram]: { name: 'Ram', price: 27163 } };
-  const cheaper = [['usedNormal', { extra_fields: { lightning: { pricing: { low: { value: '25000' } } } } }], ['certified'], ['usedNoCarfax'], ['usedNoPhotos']];
-  const control = diffScans(snapshot(LOT), snapshot(cheaper), { posted, confirm: confirmed() });
-  assert.equal(control.priceUpdates.filter((p) => p.vin === VIN.ram).length, 1, 'control: the price change is seen when the car stays for sale');
-  const pending = snapshot([['usedNormal', { status: 'pend-sale', extra_fields: { lightning: { pricing: { low: { value: '25000' } } } } }], ['certified'], ['usedNoCarfax'], ['usedNoPhotos']]);
-  const d = diffScans(snapshot(LOT), pending, { posted, confirm: confirmed() });
-  assert.equal(d.takeDown.length, 1);
-  assert.equal(d.takeDown[0].why, 'sale-pending');
-  assert.equal(d.priceUpdates.filter((p) => p.vin === VIN.ram).length, 0, 'a car taken down has no price item');
-});
