@@ -15,7 +15,7 @@ import { performScan, rememberSite, keepSeenBasis } from './src/scanRunner.js';
 import { withDefaults, saveProfile, loadProfile, settingsFromProfile, DEFAULT_SALESPERSON_TITLE, priceStepModel, suggestedPriceNote, chooseBasis, basisChangeNote, NO_DEALER_NAME, dealerNameMissing } from './src/settings.js';
 import { originsFor, httpOnlyWebsite } from './src/rescanSchedule.js';
 import { askChrome } from './src/askChrome.js';
-import { shortLocation, storeNames, storeMatchRule } from './src/normalize.js';
+import { shortLocation, storeNames, storeMatchRule, tickedStores, warningStores } from './src/normalize.js';
 import { POSTING_RULES } from './src/postingRules.js';
 import { recordFlags } from './src/pilot.js';
 import { LEGAL, acceptLegal, legalHosted } from './src/legalLinks.js';
@@ -74,11 +74,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const WARNED_FIELDS = Object.freeze({ wizName: 'name', wizTitle: 'role', wizDealer: 'dealer' });
 // the dealership as set-up holds it: a role or a name whose numbers its name, city and ZIP all hold passes
 const dealerNow = () => (wiz.settings && wiz.settings.dealer) || {};
+// the ticked stores as set-up holds them (normalize.js tickedStores, against the stores the store step draws boxes for), counted only on a read where every car names its store (normalize.js warningStores): a role or a name whose numbers every ticked store's name holds passes too
+const storesNow = () => warningStores(wiz.scan && wiz.scan.vehicles, tickedStores(wiz.settings && wiz.settings.myStores, wiz.scan && wiz.scan.stores));
 function warningHtml(id, value) {
-  const text = settingNumberWarning(WARNED_FIELDS[id], value, dealerNow());
+  const text = settingNumberWarning(WARNED_FIELDS[id], value, dealerNow(), storesNow());
   return text ? `<div class="banner warn">${esc(text)}</div>` : '';
 }
-const noticeOf = (id, value) => settingNumberNotice(WARNED_FIELDS[id], value, dealerNow());
+const noticeOf = (id, value) => settingNumberNotice(WARNED_FIELDS[id], value, dealerNow(), storesNow());
 const warningRegion = (id, value) => `<div id="${id}Warn">${warningHtml(id, value)}</div><div id="${id}Say" class="sr" aria-live="polite">${esc(noticeOf(id, value))}</div>`;
 // The address step comes after the You step, which read the role and the
 // name against the dealership as set-up held it then. A dealership name, city
@@ -90,8 +92,8 @@ const warningRegion = (id, value) => `<div id="${id}Warn">${warningHtml(id, valu
 function youWarnings(typed) {
   const s = wiz.settings || withDefaults({}, wiz.site || {});
   return [['role', s.salesperson.title], ['name', s.salesperson.name]]
-    .filter(([setting, value]) => !settingNumberWarning(setting, value, dealerNow()))
-    .map(([setting, value]) => [setting, settingNumberWarning(setting, value, typed)])
+    .filter(([setting, value]) => !settingNumberWarning(setting, value, dealerNow(), storesNow()))
+    .map(([setting, value]) => [setting, settingNumberWarning(setting, value, typed, storesNow())])
     .filter(([, text]) => text)
     .map(([setting, text]) => `The dealership's name, city and ZIP typed here no longer have the number in your ${setting}. ${text} Your ${setting} is on the You step.`);
 }
@@ -245,11 +247,14 @@ async function runScan(ctx) {
   // lot at once is a website hiccup, so the last good snapshot is kept, and
   // the read is held back with the diff (src/rescan.js withWithheld) for the
   // popup's To do to offer once scans agree.
-  const kept = r.diff.unreliable && data[k.snapshot] ? data[k.snapshot] : r.snapshot;
+  const held = Boolean(r.diff.unreliable && data[k.snapshot]);
+  const kept = held ? data[k.snapshot] : r.snapshot;
   const diff = withWithheld(r.diff, r.snapshot, data[k.diff]);
-  const stores = storeNames(r.vehicles);
-  // the Price step judges the same entries Settings does, so the two agree on whether a lower second price is offered
-  const scan = { cars: r.vehicles.length, stores, siteName: r.site.name, ready: Object.values(kept.vehicles).filter((v) => v.decision === 'ready').length, warnings: r.diff.warnings || [], price: priceStepModel(Object.values(kept.vehicles)) };
+  // the lot as Settings holds it: the snapshot kept above, which a held-back read keeps from the last scan and which carries the cars a read did not return. Its stores, the stores its cars name (the role and name warnings), the Price step and the ready count all judge these entries, so set-up and Settings agree
+  const lot = Object.values(kept.vehicles);
+  const stores = storeNames(lot);
+  // a held-back read's line gives this read's count (cars), then the last scan's kept cars and the stores among them (scanLine)
+  const scan = { cars: r.vehicles.length, keptCars: held ? lot.length : null, stores, vehicles: lot.map((v) => ({ location: v && v.location })), siteName: r.site.name, ready: lot.filter((v) => v.decision === 'ready').length, warnings: r.diff.warnings || [], price: priceStepModel(lot) };
   try {
     // under the diff's lock, the key the background rescan writes under, so a rescan in between is not overwritten
     await withLock(k.diff, () => chrome.storage.local.set({ [k.snapshot]: kept, [k.diff]: diff, [k.boilerplate]: r.boilerplate, [k.settings]: r.settings }));
@@ -299,7 +304,7 @@ export function wizardHtml() {
       // the hint says that instead.
       const matchedBy = stores.length ? storeMatchRule(wiz.site, stores) : null;
       const matched = matchedBy ? matchedBy.store : null;
-      const ticked = s.myStores.filter((st) => stores.includes(st));
+      const ticked = tickedStores(s.myStores, stores);
       const byMatch = matched ? ticked.length === 1 && ticked[0] === matched : !ticked.length;
       const every = s.storesChosen && !s.myStores.length; // chosen before, with the stores in view: every store
       const hint = !stores.length ? ''
@@ -308,7 +313,7 @@ export function wizardHtml() {
         : matched ? `The website lists these stores; ${esc(matched)} ${storeTickReason(matchedBy.rule)}, so it was ticked for you.` : "The website lists these stores. None of them matches the website's own name, so none is ticked: tick yours.";
       return `${progress}<h3>Your store</h3>
         <p class="hint">Only cars at the stores you tick count as ready to post; with none ticked, every store's cars count.${hint ? ' ' + hint : ''}</p>
-        ${stores.length ? stores.map((st) => `<label class="block"><input type="checkbox" class="wizStore" value="${esc(st)}" ${s.myStores.includes(st) ? 'checked' : ''} /> ${esc(st)} <span class="why">${esc(shortLocation(st, stores))}</span></label>`).join('') : '<p class="hint">The website does not name stores; every car will count.</p>'}
+        ${stores.length ? stores.map((st) => `<label class="block"><input type="checkbox" class="wizStore" value="${esc(st)}" ${ticked.includes(st) ? 'checked' : ''} /> ${esc(st)} <span class="why">${esc(shortLocation(st, stores))}</span></label>`).join('') : '<p class="hint">The website does not name stores; every car will count.</p>'}
         ${nav()}`;
     }
     case 'you':

@@ -15,7 +15,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { currentVin, advance, describe as describeQueue, skipPublishNote } from '../extension/src/queue.js';
-import { markPosted, diffScans } from '../extension/src/rescan.js';
+import { markPosted, diffScans, nextUpkeepItem } from '../extension/src/rescan.js';
+import { siteKeys } from '../extension/src/storageKeys.js';
 import { logPost, capStatus, capCount } from '../extension/src/cap.js';
 import { updateKey, withLock } from '../extension/src/storage.js';
 import { runGuardrails, ruleProblems, buildTemplateDescription } from '../extension/src/rewriteTemplate.js';
@@ -2647,9 +2648,13 @@ test('the status line ends the reasons with one full stop, also when a reason en
     () => ({}),
   )('A fine truck. Sales consultant at Example Motors.');
   const note = 'Your price note says "not the dealer", so it may only say where the fees go and what the price includes; take out "Text", or take out "not the dealer". Change the note in Settings.';
-  assert.equal(blocker([note]), `The description fails a check that must pass before the form is filled: ${note} Fix the description (or use Reset to template) first.`);
+  assert.equal(blocker([note]), `The description fails a check that must pass before the form is filled: ${note} After you save Settings, the template writes the description again; if you edited it, click Reset to template.`);
   assert.equal(blocker(['Says "new brakes", but the website says nothing about new or replaced parts for this car']), 'The description fails a check that must pass before the form is filled: Says "new brakes", but the website says nothing about new or replaced parts for this car. Fix the description (or use Reset to template) first.');
   assert.doesNotMatch(blocker(['One.', note]), /\.\./);
+  // a description stop beside a price-note stop keeps the description's own fix (settingsFix gives the Settings sentence only when every stop is a Settings stop)
+  const mixed = blocker(['Says "new brakes", but the website says nothing about new or replaced parts for this car', note]);
+  const desc = 'Says "new brakes", but the website says nothing about new or replaced parts for this car';
+  assert.equal(mixed, `The description fails 2 checks that must pass before the form is filled: ${desc}; ${note} Fix the description (or use Reset to template) first.`);
   // the website-changed line (carStillCurrent) ends its reasons the same way
   assert.match(fnText('carStillCurrent'), /const why = stops\.map\(\(p\) => p\.text\)\.join\('; '\);/);
   assert.match(fnText('carStillCurrent'), /\$\{why\}\$\{\/\[\.!\?\]\$\/\.test\(why\) \? '' : '\.'\}/);
@@ -2674,15 +2679,21 @@ test('no way of filling the form types a description that does not name the deal
     assert.deepEqual(r.typed, [], `nothing typed with no name: ${JSON.stringify(dealer)}`);
     assert.deepEqual(r.said, [[NO_NAME, 'error']]);
   }
+  // whoever wrote the description (an edit, a Claude draft), no name set gives the same line: add it in Settings
+  for (const descriptionSource of ['edited', 'claude']) assert.equal(new Function('state', ...PASSING_CHECKS_NAMES, `${dealerChecks()}\nreturn fillBlocker;`)({ settings: { dealer: { name: '' } }, descriptionSource }, ...PASSING_CHECKS)('A fine truck. Sales consultant.'), NO_NAME, descriptionSource);
   const stale = await fill({ name: 'Example Motors' }, 'A fine truck. Sales consultant.');
   assert.deepEqual(stale.typed, [], 'a description written before the name was set is not typed');
   assert.match(stale.said[0][0], /^The description doesn't name Example Motors, and every description names the dealership\./);
+  assert.match(stale.said[0][0], / Add it to the description \(or use Reset to template\) before the form is filled\.$/, 'the fix is in the description');
+  assert.equal(stale.said[0][0], "The description doesn't name Example Motors, and every description names the dealership. Add it to the description (or use Reset to template) before the form is filled.", 'the whole line: no Settings sentence between the two');
   assert.equal(stale.said[0][1], 'error');
   assert.equal(stale.step, 'probe', 'the fields check stays on screen');
   assert.equal((await fill({ name: 'Example Motors' }, 'A fine truck.', 'filling')).step, 'review', 'a blocked fill never leaves the panel on "Filling in the form"');
   const good = await fill({ name: 'Example Motors' }, 'A fine truck. Sales consultant at example motors.');
   assert.deepEqual(good.typed, ['A fine truck. Sales consultant at example motors.'], 'a description that names the dealership is typed');
   assert.deepEqual(good.said, []);
+  // a name stored with spaces or a line break around it (the first scan takes the website's own name tag as it is) is looked for without them
+  assert.deepEqual((await fill({ name: '\n  Example Motors  ' }, 'A fine truck. Sales consultant at Example Motors.')).typed, ['A fine truck. Sales consultant at Example Motors.'], 'the name is looked for trimmed');
   // the fields check view says why and keeps "Fill it in now" off
   assert.match(fnText('viewProbe'), /const blocked = fillBlocker\(state\.listing && state\.listing\.fields && state\.listing\.fields\.description\);/);
   assert.match(fnText('viewProbe'), /id="fillNow" \$\{found\.length && !cap\.reached && !blocked \? '' : 'disabled'\}/);
@@ -2736,12 +2747,51 @@ test('the form is not filled with a description that fails a fact or identity ch
     assert.match(why, /Fix the description \(or use Reset to template\) first\.$/, what);
   }
   assert.match(fillBlocker(`${CLEAN}\nComes with a warranty.`), /Says "warranty", but the website says nothing about a warranty or guarantee for this car/);
+  // the website's other price for this car, said as its price, is the description's to fix too, not a Settings stop
+  assert.equal(realBlocker({ ...state, vehicle: { ...CAR, priceBeforeFees: 20500 } })(`${CLEAN}\nYours for $20,500.`), `The description fails a check that must pass before the form is filled: Says $20,500, but this listing's price is $20,986. Fix the description (or use Reset to template) first.`);
+  // and so is a mileage, a price change or a Facebook partnership the description says by itself: each alone is the description's to fix
+  assert.equal(fillBlocker(CLEAN.replace('34,567 miles', '20,986 miles')), `The description fails a check that must pass before the form is filled: Says 20,986 miles, but the website shows 34,567 miles. Fix the description (or use Reset to template) first.`);
+  assert.equal(fillBlocker(`${CLEAN}\nPrice reduced.`), `The description fails a check that must pass before the form is filled: Says "Price reduced"; a description never claims a price change. Fix the description (or use Reset to template) first.`);
+  assert.equal(fillBlocker(`${CLEAN}\nFacebook partner.`), `The description fails a check that must pass before the form is filled: Says a Facebook or Meta partnership, approval or verification, which no listing may claim. Fix the description (or use Reset to template) first.`);
   // the dealer's price note, when it applies to this car, is one of them
   const noted = { ...state, settings: { ...SETTINGS, priceNote: 'Tax and tags extra.' } };
   assert.match(realBlocker(noted)(CLEAN), /Doesn't include your dealership's price note/);
+  // the description's own price-note stop keeps the description's fix: settingsFix reads only the reasons that end "the note in Settings", and this reason does not
+  const noteStatus = realBlocker(noted)(CLEAN);
+  assert.equal(noteStatus, `The description fails a check that must pass before the form is filled: Doesn't include your dealership's price note: "Tax and tags extra.". Fix the description (or use Reset to template) first.`, noteStatus);
+  assert.doesNotMatch(noteStatus, /\bSettings\b/, noteStatus);
+  // only a reason that ends with those words: a missing note that says them itself is quoted, and keeps the description's fix
+  assert.equal(realBlocker({ ...state, settings: { ...SETTINGS, priceNote: 'Tax and tags extra; see the note in Settings.' } })(CLEAN), `The description fails a check that must pass before the form is filled: Doesn't include your dealership's price note: "Tax and tags extra; see the note in Settings.". Fix the description (or use Reset to template) first.`);
+  // and so for such a note with no full stop of its own: its closing quote ends the reason
+  assert.equal(realBlocker({ ...state, settings: { ...SETTINGS, priceNote: 'Tax and tags extra; see the note in Settings' } })(CLEAN), `The description fails a check that must pass before the form is filled: Doesn't include your dealership's price note: "Tax and tags extra; see the note in Settings". Fix the description (or use Reset to template) first.`);
+  // a banned phrase that the description joins to the note's own sentence is that description's stop too, and keeps the description's fix
+  const joinedNote = { ...state, settings: { ...SETTINGS, priceNote: 'Tax, title and fees go to the state, not the dealer.' } };
+  const joined = template.buildTemplateDescription({ vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, priceNote: joinedNote.settings.priceNote }).replace('Tax, title and fees go to the state, not the dealer.', 'Buy from me and tax, title and fees go to the state, not the dealer.');
+  const joinedStatus = realBlocker(joinedNote)(joined);
+  assert.equal(joinedStatus, `The description fails a check that must pass before the form is filled: Says "not the dealer" with words joined to your price note's sentence; keep the note as a sentence of its own: end the sentence before it, and start the one after it with a capital letter. Fix the description (or use Reset to template) first.`, joinedStatus);
+  // a banned phrase across the note's edge (the note doesn't say it) is the description's: its own reason, and the description's fix
+  assert.equal(realBlocker({ ...state, settings: { ...SETTINGS, priceNote: 'Dealer fees extra.' } })(template.buildTemplateDescription({ vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, priceNote: 'Dealer fees extra.' }).replace('Dealer fees extra.', 'Ask for me, not the Dealer fees extra.')), `The description fails a check that must pass before the form is filled: Says "not the dealer". Fix the description (or use Reset to template) first.`);
+  // an edited or a rewritten description with the same missing note keeps the description's fix too: a Settings save does not write it again
+  for (const descriptionSource of ['edited', 'claude']) {
+    const ownStatus = realBlocker({ ...noted, descriptionSource })(CLEAN);
+    assert.equal(ownStatus, `The description fails a check that must pass before the form is filled: Doesn't include your dealership's price note: "Tax and tags extra.". Fix the description (or use Reset to template) first.`, descriptionSource);
+  }
+  // a missing note beside the same note's banned phrase: the missing note is the description's own stop, so the whole status line keeps the description's fix
+  const refusedNote = { ...state, settings: { ...SETTINGS, priceNote: 'Priced to sell, plus tax, title and registration.' } };
+  const lacksRefused = realBlocker(refusedNote)(CLEAN);
+  assert.match(lacksRefused, /^The description fails 2 checks that must pass before the form is filled: Doesn't include your dealership's price note: "Priced to sell, plus tax, title and registration\."; Your dealership's price note says "priced to sell"; change the note in Settings\. Fix the description \(or use Reset to template\) first\.$/, lacksRefused);
+  // and so for an edited or Claude-written description: the missing note keeps the description's fix, not Reset to template after a Settings save
+  for (const descriptionSource of ['edited', 'claude']) assert.equal(realBlocker({ ...refusedNote, descriptionSource })(CLEAN), `The description fails 2 checks that must pass before the form is filled: Doesn't include your dealership's price note: "Priced to sell, plus tax, title and registration."; Your dealership's price note says "priced to sell"; change the note in Settings. Fix the description (or use Reset to template) first.`, descriptionSource);
+  // and beside a note refused for its other words (the steer reason): the missing note still stops it, with the description's fix
+  assert.equal(realBlocker({ ...state, settings: { ...SETTINGS, priceNote: 'Tax, title and fees go to the state, not the dealer. Text me.' } })(CLEAN), `The description fails 2 checks that must pass before the form is filled: Doesn't include your dealership's price note: "Tax, title and fees go to the state, not the dealer. Text me."; Your price note says "not the dealer", so it may only say where the fees go and what the price includes; take out "Text" and "me", or take out "not the dealer". Change the note in Settings. Fix the description (or use Reset to template) first.`);
+  // the refused phrase said again in the description's own words is the description's stop, not the note's: the description's fix
+  const ownWords = realBlocker({ ...refusedNote, descriptionSource: 'edited' })(`${template.buildTemplateDescription({ vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, priceNote: refusedNote.settings.priceNote })}\nPriced to sell today.`);
+  assert.equal(ownWords, `The description fails a check that must pass before the form is filled: Says "priced to sell". Fix the description (or use Reset to template) first.`, ownWords);
+  // and so beside a note refused for its other words (the steer reason): "not the dealer" in the description's own words is its stop, with its fix
+  assert.match(realBlocker({ ...state, settings: { ...SETTINGS, priceNote: 'Tax, title and fees go to the state, not the dealer. Text me.' }, descriptionSource: 'edited' })(`${template.buildTemplateDescription({ vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, priceNote: 'Tax, title and fees go to the state, not the dealer. Text me.' })}\nBuy direct, not the dealer.`), /^The description fails a check that must pass before the form is filled: Says "not the dealer"\. Fix the description \(or use Reset to template\) first\.$/);
   assert.equal(realBlocker({ ...noted, noteApplies: false })(CLEAN), '', 'a note that does not apply to this car is not looked for');
-  // length and tone are the salesperson's call
-  for (const text of [`${CLEAN}\nCOME SEE THIS TRUCK TODAY`, `${CLEAN}\n🔥🔥🔥🔥`, CLEAN.split('\n').slice(0, 3).join('\n') + `\nI'm Sam, sales consultant at Example Motors.\nVIN ${CAR.vin}.`]) {
+  // length and tone are the salesperson's call (the last text is over the word limit)
+  for (const text of [`${CLEAN}\nCOME SEE THIS TRUCK TODAY`, `${CLEAN}\n🔥🔥🔥🔥`, CLEAN.split('\n').slice(0, 3).join('\n') + `\nI'm Sam, sales consultant at Example Motors.\nVIN ${CAR.vin}.`, `${CLEAN}\n${'Message me with any question about it. '.repeat(10)}`]) {
     const g = template.runGuardrails(text, { vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, price: 20986 });
     assert.equal(g.ok, false, text);
     assert.equal(fillBlocker(text), '', text);
@@ -2759,14 +2809,104 @@ test('a role with a number keeps the form shut, and the status line names the ro
   const text = template.buildTemplateDescription({ vehicle: CAR, dealer: settings.dealer, salesperson, priceNote: '' });
   const fillBlocker = realBlocker(state);
   assert.equal(fillBlocker(text), 'The description fails a check that must pass before the form is filled: Your role "2nd shift sales" has a number in it, and every number in a description must match the website\'s data for the car; change it in Settings (Your role), for example to "Second shift sales". After you save Settings, the template writes the description again; if you edited it, click Reset to template.');
-  // with a problem of the description's own beside it, the description needs fixing too
-  const both = fillBlocker(text.replace('34,567 miles', '12,000 miles'));
-  assert.match(both, /^The description fails 3 checks that must pass before the form is filled: Your role "2nd shift sales" has a number in it/);
-  assert.match(both, /Fix the description \(or use Reset to template\) first\.$/);
+  // an edited or a rewritten description is not written again by a Settings save: the status line says to click Reset to template after it
+  for (const descriptionSource of ['edited', 'claude']) assert.equal(realBlocker({ ...state, descriptionSource })(text), `The description fails a check that must pass before the form is filled: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales". After you save Settings, click Reset to template to write the description again.`, descriptionSource);
+  // a warning beside it (length or tone) only warns: the status line is the same, the Settings fix included
+  assert.equal(fillBlocker(`${text}\nCOME SEE THIS SEDAN TODAY`), fillBlocker(text));
+  // a dealership name that reads as a mileage is a number in Settings too: the Settings fix
+  const mile = { ...SETTINGS, dealer: { ...SETTINGS.dealer, name: '8 Mile Auto' } };
+  assert.equal(realBlocker({ ...state, settings: mile })(template.buildTemplateDescription({ vehicle: CAR, dealer: mile.dealer, salesperson: SETTINGS.salesperson, priceNote: '' })), `The description fails a check that must pass before the form is filled: Your dealership's name "8 Mile Auto" reads as a price or a mileage, and every price and mileage in a description must match the listing; change it in Settings (Dealership name), for example to "Eight Mile Auto". After you save Settings, the template writes the description again; if you edited it, click Reset to template.`);
+  // and so is a number in the salesperson's own name: the Settings fix
+  const numbered = { ...SETTINGS, salesperson: { name: 'Sam 2', title: 'sales consultant' } };
+  assert.equal(realBlocker({ ...state, settings: numbered })(template.buildTemplateDescription({ vehicle: CAR, dealer: numbered.dealer, salesperson: numbered.salesperson, priceNote: '' })), `The description fails a check that must pass before the form is filled: Your name "Sam 2" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your name), for example to "Sam". After you save Settings, the template writes the description again; if you edited it, click Reset to template.`);
+  // with a problem of the description's own beside it, the description needs fixing too: the whole line is pinned, for each source
+  const both = `The description fails 3 checks that must pass before the form is filled: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"; "12000" isn't in the website's data for this car; Says 12,000 miles, but the website shows 34,567 miles. Fix the description (or use Reset to template) first.`;
+  assert.equal(fillBlocker(text.replace('34,567 miles', '12,000 miles')), both);
+  // and so for an edited or a rewritten description: with a stop of its own, the line gives the description's fix, not Reset to template after a Settings save
+  for (const descriptionSource of ['edited', 'claude']) assert.equal(realBlocker({ ...state, descriptionSource })(text.replace('34,567 miles', '12,000 miles')), both, descriptionSource);
+  // a missing price note beside it is a stop of the description's own too: both are said, with the description's fix
+  assert.equal(realBlocker({ ...state, settings: { ...settings, priceNote: 'Tax and tags extra.' } })(text), `The description fails 2 checks that must pass before the form is filled: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"; Doesn't include your dealership's price note: "Tax and tags extra.". Fix the description (or use Reset to template) first.`);
   // the role changed in Settings: the template written again passes
   const fixed = { ...settings, salesperson: { name: 'Sam', title: 'Second shift sales' } };
   const again = template.buildTemplateDescription({ vehicle: CAR, dealer: fixed.dealer, salesperson: fixed.salesperson, priceNote: '' });
   assert.equal(realBlocker({ ...state, settings: fixed })(again), '');
+});
+
+// A number in the role and a price note the checks refuse are both fixed in
+// Settings (a Settings save writes the template again), so the status line
+// gives the Settings fix, not the description's.
+test('a number in the role and a price note refused in Settings: the status line gives the Settings fix, not the description\'s', async () => {
+  const salesperson = { name: 'Sam', title: '2nd shift sales' };
+  const priceNote = 'Priced to sell, plus tax, title and registration.';
+  const settings = { ...SETTINGS, salesperson, priceNote };
+  const state = { settings, vehicle: CAR, price: 20986, noteApplies: true };
+  const text = template.buildTemplateDescription({ vehicle: CAR, dealer: settings.dealer, salesperson, priceNote });
+  const why = realBlocker(state)(text);
+  assert.match(why, /^The description fails 2 checks that must pass before the form is filled: /, why);
+  assert.match(why, /Your role "2nd shift sales" has a number in it/, why);
+  assert.match(why, /Your dealership's price note says "priced to sell"; change the note in Settings/, why);
+  assert.match(why, /After you save Settings, the template writes the description again; if you edited it, click Reset to template\.$/, why);
+  assert.doesNotMatch(why, /Fix the description/, why);
+  // the whole status line: the reasons are joined with "; ", and fillBlocker adds one full stop after them, before the Settings fix
+  assert.equal(why, 'The description fails 2 checks that must pass before the form is filled: Your role "2nd shift sales" has a number in it, and every number in a description must match the website\'s data for the car; change it in Settings (Your role), for example to "Second shift sales"; Your dealership\'s price note says "priced to sell"; change the note in Settings. After you save Settings, the template writes the description again; if you edited it, click Reset to template.');
+  // an edited or Claude-written description with both is not written again by a Settings save: Reset to template after it
+  for (const descriptionSource of ['edited', 'claude']) assert.equal(realBlocker({ ...state, descriptionSource })(text), `The description fails 2 checks that must pass before the form is filled: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"; Your dealership's price note says "priced to sell"; change the note in Settings. After you save Settings, click Reset to template to write the description again.`, descriptionSource);
+  // the checks line, as checksHtml writes it (the real esc, so the quotes and apostrophes come out escaped)
+  const checksHtml = new Function('ruleProblems', 'noteFor', `${constText('esc')}\n${constText('settingsFix')}\n${fnText('checksHtml')}\nreturn checksHtml;`)(template.ruleProblems, () => '');
+  assert.equal(checksHtml(template.runGuardrails(text, { vehicle: CAR, dealer: settings.dealer, salesperson, priceNote, price: 20986 })), '<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role &quot;2nd shift sales&quot; has a number in it, and every number in a description must match the website&#39;s data for the car; change it in Settings (Your role), for example to &quot;Second shift sales&quot;</li><li>Your dealership&#39;s price note says &quot;priced to sell&quot;; change the note in Settings</li></ul><p>After you save Settings, the template writes the description again; if you edited it, click Reset to template.</p></div>');
+  // the website-changed line (carStillCurrent): the website's read of this car (FRESH_CAR) changes no field, so the line has no "(...)" part
+  const freshText = template.buildTemplateDescription({ vehicle: FRESH_CAR(), dealer: settings.dealer, salesperson, priceNote });
+  const r = staleReader(reviewState({ readAt: '', settings: { ...reviewState().settings, salesperson, priceNote }, description: freshText }), () => ({ ok: true, vehicle: FRESH_CAR() }));
+  assert.equal(await r.run(), false);
+  assert.deepEqual(r.calls.said.at(-1), ['The website changed this car since it was read. The description no longer matches it: Your role "2nd shift sales" has a number in it, and every number in a description must match the website\'s data for the car; change it in Settings (Your role), for example to "Second shift sales"; Your dealership\'s price note says "priced to sell"; change the note in Settings. After you save Settings, the template writes the description again; if you edited it, click Reset to template. Then click Open the Marketplace form again.', 'error']);
+  // a note refused for its other words (the real steer reason, which ends with its own full stop) is fixed in Settings too, and names every word to take out
+  const steerNote = 'Tax, title and fees go to the state, not the dealer. Text me.';
+  assert.equal(realBlocker({ settings: { ...SETTINGS, priceNote: steerNote }, vehicle: CAR, price: 20986, noteApplies: true })(template.buildTemplateDescription({ vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, priceNote: steerNote })), 'The description fails a check that must pass before the form is filled: Your price note says "not the dealer", so it may only say where the fees go and what the price includes; take out "Text" and "me", or take out "not the dealer". Change the note in Settings. After you save Settings, the template writes the description again; if you edited it, click Reset to template.');
+  // the refused note on its own in an edited or Claude-written description: Reset to template after a Settings save
+  for (const descriptionSource of ['edited', 'claude']) assert.equal(realBlocker({ settings: { ...SETTINGS, priceNote: steerNote }, vehicle: CAR, price: 20986, noteApplies: true, descriptionSource })(template.buildTemplateDescription({ vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, priceNote: steerNote })), `The description fails a check that must pass before the form is filled: Your price note says "not the dealer", so it may only say where the fees go and what the price includes; take out "Text" and "me", or take out "not the dealer". Change the note in Settings. After you save Settings, click Reset to template to write the description again.`, descriptionSource);
+  // and the checks line gives a refused note on its own the same Settings sentence
+  const steerCtx = { vehicle: CAR, dealer: SETTINGS.dealer, salesperson: SETTINGS.salesperson, priceNote: steerNote, price: 20986 };
+  assert.equal(checksHtml(template.runGuardrails(template.buildTemplateDescription(steerCtx), steerCtx)), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your price note says &quot;not the dealer&quot;, so it may only say where the fees go and what the price includes; take out &quot;Text&quot; and &quot;me&quot;, or take out &quot;not the dealer&quot;. Change the note in Settings.</li></ul><p>After you save Settings, the template writes the description again; if you edited it, click Reset to template.</p></div>`);
+  // and for an edited or Claude-written description, the checks line says to click Reset to template after it
+  for (const source of ['edited', 'claude']) assert.equal(checksHtml(template.runGuardrails(template.buildTemplateDescription(steerCtx), steerCtx), source), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your price note says &quot;not the dealer&quot;, so it may only say where the fees go and what the price includes; take out &quot;Text&quot; and &quot;me&quot;, or take out &quot;not the dealer&quot;. Change the note in Settings.</li></ul><p>After you save Settings, click Reset to template to write the description again.</p></div>`, source);
+});
+
+// The mixed stops of a refused price note (a note the description lacks, beside the note's own phrase; proof 24) read the same on
+// the checks line and the stale-read line for each description source. The checks line names both stops, with no Settings
+// sentence; the stale-read line gives the description's fix, not a Settings one, and not Reset to template after a Settings save.
+test('the checks line and the stale-read line name the mixed stops of a refused price note, for each description source', async () => {
+  const settings = { ...SETTINGS, priceNote: 'Priced to sell, plus tax, title and registration.' };
+  const description = template.buildTemplateDescription({ vehicle: FRESH_CAR(), dealer: settings.dealer, salesperson: settings.salesperson, priceNote: '' });
+  const ctx = { vehicle: FRESH_CAR(), dealer: settings.dealer, salesperson: settings.salesperson, priceNote: settings.priceNote, price: 27163 };
+  const checksHtml = new Function('ruleProblems', 'noteFor', `${constText('esc')}\n${constText('settingsFix')}\n${fnText('checksHtml')}\nreturn checksHtml;`)(template.ruleProblems, () => '');
+  for (const source of ['template', 'edited', 'claude']) {
+    assert.equal(checksHtml(template.runGuardrails(description, ctx), source), '<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Doesn&#39;t include your dealership&#39;s price note: &quot;Priced to sell, plus tax, title and registration.&quot;</li><li>Your dealership&#39;s price note says &quot;priced to sell&quot;; change the note in Settings</li></ul></div>', source);
+  }
+  for (const descriptionSource of ['template', 'edited', 'claude']) {
+    const r = staleReader(reviewState({ readAt: '', vehicle: FRESH_CAR(), settings, description, descriptionSource }), () => ({ ok: true, vehicle: FRESH_CAR() }));
+    await r.run();
+    assert.equal(r.calls.said.at(-1)[0], 'The website changed this car since it was read. The description no longer matches it: Doesn\'t include your dealership\'s price note: "Priced to sell, plus tax, title and registration."; Your dealership\'s price note says "priced to sell"; change the note in Settings. Fix the description, then click Open the Marketplace form again.', descriptionSource);
+  }
+});
+
+// A price note quoting a fee that is not the gap between this car's two prices
+// is fixed in Settings too (price-note-amount, rewriteTemplate.js): the status
+// line and the checks line give the Settings fix, as for the other price-note stops.
+test('a price note quoting a fee that is not this car\'s price gap: the status line and the checks line give the Settings fix', () => {
+  const car = { ...CAR, priceBeforeFees: 20500 }; // the website's two prices differ by $486
+  const priceNote = 'Price includes the $500 doc fee; tax and tags extra.';
+  const settings = { ...SETTINGS, priceNote };
+  const state = { settings, vehicle: car, price: 20986, noteApplies: true };
+  const c = { vehicle: car, dealer: settings.dealer, salesperson: settings.salesperson, priceNote, price: 20986 };
+  const text = template.buildTemplateDescription(c);
+  const why = realBlocker(state)(text);
+  assert.match(why, /^The description fails a check that must pass before the form is filled: The price note says \$500, but the website's two prices for this car differ by \$486; check the note in Settings\. After you save Settings, the template writes the description again; if you edited it, click Reset to template\.$/, why);
+  // an edited or Claude-written description is not written again by a Settings save, also for a price-note stop: the status line says to click Reset to template after it
+  for (const descriptionSource of ['edited', 'claude']) assert.equal(realBlocker({ ...state, descriptionSource })(text), `The description fails a check that must pass before the form is filled: The price note says $500, but the website's two prices for this car differ by $486; check the note in Settings. After you save Settings, click Reset to template to write the description again.`, descriptionSource);
+  const checksHtml = new Function('esc', 'ruleProblems', 'noteFor', `${constText('settingsFix')}\n${fnText('checksHtml')}\nreturn checksHtml;`)((s) => String(s), template.ruleProblems, () => '');
+  assert.match(checksHtml(template.runGuardrails(text, c)), /^<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>The price note says \$500, but the website's two prices for this car differ by \$486; check the note in Settings<\/li><\/ul><p>After you save Settings, the template writes the description again; if you edited it, click Reset to template\.<\/p><\/div>$/);
+  // and the checks line of an edited or Claude-written description says to click Reset to template after it
+  for (const source of ['edited', 'claude']) assert.equal(checksHtml(template.runGuardrails(text, c), source), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>The price note says $500, but the website's two prices for this car differ by $486; check the note in Settings</li></ul><p>After you save Settings, click Reset to template to write the description again.</p></div>`, source);
 });
 
 test('the checks line says which problems stop the form and which only warn', () => {
@@ -2774,36 +2914,78 @@ test('the checks line says which problems stop the form and which only warn', ()
   const stop = { code: 'unknown-number', text: '"12000" isn\'t in the website\'s data for this car' };
   const warn = { code: 'too-short', text: '50 words; needs at least 60' };
   const both = checksHtml({ ok: false, problems: [stop, warn], words: 50 });
-  assert.match(both, /class="checks bad"/);
-  assert.match(both, /Fix before the form can be filled:<ul><li>"12000" isn't in the website's data for this car<\/li><\/ul>/);
-  assert.match(both, /Worth fixing \(the form can still be filled\):<ul><li>50 words; needs at least 60<\/li><\/ul>/);
+  assert.equal(both, '<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>"12000" isn\'t in the website\'s data for this car</li></ul>Worth fixing (the form can still be filled):<ul><li>50 words; needs at least 60</li></ul></div>', 'the stops first, then the warnings');
   const warnOnly = checksHtml({ ok: false, problems: [warn], words: 50 });
-  assert.match(warnOnly, /class="checks warn"/);
-  assert.doesNotMatch(warnOnly, /Fix before/);
+  assert.equal(warnOnly, '<div class="checks warn" id="checks">Worth fixing (the form can still be filled):<ul><li>50 words; needs at least 60</li></ul></div>', 'a warning alone gives no Fix before the form line');
+  // a warning alone for an edited or Claude-written description too: no Settings sentence, since no stop needs Settings (proof 28)
+  for (const source of ['edited', 'claude']) assert.equal(checksHtml({ ok: false, problems: [warn], words: 50 }, source), '<div class="checks warn" id="checks">Worth fixing (the form can still be filled):<ul><li>50 words; needs at least 60</li></ul></div>', source);
+  assert.equal(checksHtml({ ok: false, problems: [warn, { code: 'all-caps', text: 'Has ALL CAPS shouting' }], words: 50 }), '<div class="checks warn" id="checks">Worth fixing (the form can still be filled):<ul><li>50 words; needs at least 60</li><li>Has ALL CAPS shouting</li></ul></div>', 'the warnings in the order the checks give them');
   assert.match(checksHtml({ ok: true, problems: [], words: 80 }), /^<div class="checks ok" id="checks">All checks passed: 80 words/);
   // passing says what was checked, no more: the claim checks go by set words
   const passed = checksHtml({ ok: true, problems: [], words: 80 });
   assert.doesNotMatch(passed, /claim matches the website/);
   assert.match(passed, /no banned phrases or flagged claims/);
   assert.match(passed, /read it through before you publish/);
+  assert.doesNotMatch(passed, /price note included/, 'no price note is set, so none is said to be included');
+  // with a price note set for this car, the passing line says it is included, and claims no more than the checks did
+  const noted = new Function('esc', 'ruleProblems', 'noteFor', `${constText('settingsFix')}\n${fnText('checksHtml')}\nreturn checksHtml;`)((s) => String(s), template.ruleProblems, () => 'Tax and tags extra.');
+  assert.equal(noted({ ok: true, problems: [], words: 80 }), '<div class="checks ok" id="checks">All checks passed: 80 words; every number the checks found is in the website\'s data, price and mileage included; no banned phrases or flagged claims; dealership and your role named; price note included. The checks look for set words and numbers, so read it through before you publish.</div>');
 });
 
 // The review's checks line is what the person sees while a number in
 // Settings keeps the form shut (Open the Marketplace form and Check fields
 // are off then, so the status line's reason rarely shows): it says the fix is
 // in Settings when that is the only fix there is.
-test('the checks line says the fix is in Settings when only a number in Settings stops the form', () => {
+test('the checks line says the fix is in Settings when only a number in Settings stops the form', async () => {
   const checksHtml = new Function('esc', 'ruleProblems', 'noteFor', `${constText('settingsFix')}\n${fnText('checksHtml')}\nreturn checksHtml;`)((s) => String(s), template.ruleProblems, () => '');
   const salesperson = { name: 'Sam', title: '2nd shift sales' };
   const c = { vehicle: CAR, dealer: SETTINGS.dealer, salesperson, price: 20986 };
   const text = template.buildTemplateDescription({ ...c, priceNote: '' });
   assert.match(checksHtml(template.runGuardrails(text, c)), /^<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it[^<]+<\/li><\/ul><p>After you save Settings, the template writes the description again; if you edited it, click Reset to template\.<\/p><\/div>$/);
   // an edited or rewritten description is only checked again after a Settings save: Reset to template writes it again
-  for (const source of ['edited', 'claude']) assert.match(checksHtml(template.runGuardrails(text, c), source), /<p>After you save Settings, click Reset to template to write the description again\.<\/p><\/div>$/, source);
+  for (const source of ['edited', 'claude']) assert.equal(checksHtml(template.runGuardrails(text, c), source), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li></ul><p>After you save Settings, click Reset to template to write the description again.</p></div>`, source);
+  // and so wherever the line is drawn: the review screen (a Claude draft), the box as the person types, a Settings save on the review screen (an edited text is only checked again)
+  const blank = () => '';
+  const review = { settings: { ...SETTINGS, salesperson, rewrite: { enabled: false } }, description: text, descriptionSource: 'claude', guardrails: template.runGuardrails(text, c), note: '' };
+  assert.equal(/<div class="checks [a-z]+" id="checks">[^]*?<\/div>/.exec(compileMany(['viewReview'], { state: review, dailyCap: () => ({ reached: false, used: 0, cap: 10 }), ruleProblems: template.ruleProblems, esc: (s) => String(s), checksHtml, relistHtml: blank, carCard: blank, readAgainHtml: blank, sourcePill: blank, highlightsHtml: blank, photoPickHtml: blank, fieldsTable: blank, vinCheckHtml: blank, assumptionsHtml: blank, capHtml: blank, photoServersHtml: blank }, ['dealerNamed', 'NO_DEALER_TEXT']).viewReview())[0], `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li></ul><p>After you save Settings, click Reset to template to write the description again.</p></div>`, 'the review screen');
+  const els = { description: { value: text }, checks: { outerHTML: '' } };
+  compile('onInput', { state: { step: 'review' }, inputTimer: null, setTimeout: (fn) => fn(), clearTimeout: () => {}, $: (id) => els[id] || null, runGuardrails: template.runGuardrails, ctx: () => c, checksHtml, setFormButtons: () => {}, saveFlow: () => {} })({ target: { id: 'description', value: text } });
+  assert.equal(els.checks.outerHTML, `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li></ul><p>After you save Settings, click Reset to template to write the description again.</p></div>`, 'typed in the box');
+  els.checks.outerHTML = '';
+  await compile('reviewAfterSettings', { state: { ...review, descriptionSource: 'edited' }, flowRun: 0, $: (id) => els[id] || null, runGuardrails: template.runGuardrails, ctx: () => c, checksHtml, setFormButtons: () => {}, brandingAfterSettings: () => {} })();
+  assert.equal(els.checks.outerHTML, `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li></ul><p>After you save Settings, click Reset to template to write the description again.</p></div>`, 'a Settings save');
+  // and the check a click on Open the Marketplace form or Check fields runs first (descriptionStopped)
+  els.checks.outerHTML = '';
+  compile('descriptionStopped', { state: { ...review }, $: (id) => els[id] || null, runGuardrails: template.runGuardrails, ctx: () => c, checksHtml, setFormButtons: () => {}, fillBlocker: () => 'stopped', setStatus: () => {} })();
+  assert.equal(els.checks.outerHTML, `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li></ul><p>After you save Settings, click Reset to template to write the description again.</p></div>`, 'a click on Open the Marketplace form');
+  // a warning beside it (length or tone) only warns: the line still gives the Settings fix, then the warning
+  assert.equal(checksHtml(template.runGuardrails(`${text}\nCOME SEE THIS SEDAN TODAY`, c)), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li></ul><p>After you save Settings, the template writes the description again; if you edited it, click Reset to template.</p>Worth fixing (the form can still be filled):<ul><li>Has ALL CAPS shouting</li></ul></div>`, 'the Settings stop and the warning, as one element');
+  // and the same for an edited or Claude-written description: its line gives the Reset to template sentence, then the same warning
+  for (const source of ['edited', 'claude']) assert.equal(checksHtml(template.runGuardrails(`${text}\nCOME SEE THIS SEDAN TODAY`, c), source), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li></ul><p>After you save Settings, click Reset to template to write the description again.</p>Worth fixing (the form can still be filled):<ul><li>Has ALL CAPS shouting</li></ul></div>`, source);
   // a stop of the description's own beside it: no such line, the description needs fixing too
   const mixed = checksHtml(template.runGuardrails(text.replace('34,567 miles', '12,000 miles'), c));
   assert.match(mixed, /Fix before the form can be filled:<ul><li>Your role "2nd shift sales"/);
   assert.doesNotMatch(mixed, /After you save Settings/);
+  // and so for an edited or rewritten description: a stop of its own gets no Settings sentence either, and the line is the stops
+  const ownStops = `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li><li>"12000" isn't in the website's data for this car</li><li>Says 12,000 miles, but the website shows 34,567 miles</li></ul></div>`;
+  for (const source of ['template', 'edited', 'claude']) assert.equal(checksHtml(template.runGuardrails(text.replace('34,567 miles', '12,000 miles'), c), source), ownStops, source);
+  // a missing price note beside the same note's refused phrase: the missing note is the description's own stop, so the line ends with the stops, no Settings sentence
+  assert.equal(checksHtml(template.runGuardrails(CLEAN, { ...c, salesperson: SETTINGS.salesperson, priceNote: 'Priced to sell, plus tax, title and registration.' })), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Doesn't include your dealership's price note: "Priced to sell, plus tax, title and registration."</li><li>Your dealership's price note says "priced to sell"; change the note in Settings</li></ul></div>`);
+  // a dealership name that is not set is a description's stop too, although its own fix words name Settings: the checks line gives it no Settings sentence
+  const noName = { ...c, salesperson: SETTINGS.salesperson, dealer: { ...SETTINGS.dealer, name: '' } };
+  const unnamed = checksHtml(template.runGuardrails(template.buildTemplateDescription({ ...noName, priceNote: '' }), noName));
+  assert.match(unnamed, /<li>No dealership name is set; add it in Settings \(Dealership name\)<\/li>/, unnamed);
+  assert.doesNotMatch(unnamed, /After you save Settings/, unnamed);
+  // and so for an edited or Claude-written description: no Reset to template sentence for it either, and the line is the one stop
+  const unnamedLine = `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>No dealership name is set; add it in Settings (Dealership name)</li></ul></div>`;
+  for (const source of ['template', 'edited', 'claude']) assert.equal(checksHtml(template.runGuardrails(template.buildTemplateDescription({ ...noName, priceNote: '' }), noName), source), unnamedLine, source);
+  // nor beside a number in Settings: the line ends with the stops
+  assert.equal(checksHtml(template.runGuardrails(template.buildTemplateDescription({ ...noName, salesperson, priceNote: '' }), { ...noName, salesperson })), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"</li><li>No dealership name is set; add it in Settings (Dealership name)</li></ul></div>`);
+  // a dealership name of spaces sets no name either: the same stop, and no Settings sentence
+  const spaces = { ...noName, dealer: { ...noName.dealer, name: '   ' } };
+  assert.equal(checksHtml(template.runGuardrails(template.buildTemplateDescription({ ...spaces, priceNote: '' }), spaces)), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>No dealership name is set; add it in Settings (Dealership name)</li></ul></div>`);
+  // a description that leaves out a dealership name that is set is the description's to fix: no Settings sentence
+  assert.equal(checksHtml(template.runGuardrails(CLEAN.replaceAll('Example Motors', 'the lot'), { ...c, salesperson: SETTINGS.salesperson })), `<div class="checks bad" id="checks">Fix before the form can be filled:<ul><li>Doesn't name Example Motors</li></ul></div>`);
 });
 
 test('Open the Marketplace form, Fill it in now and Fill again all refuse a description with a claim the website does not make', async () => {
@@ -2958,11 +3140,65 @@ test('a stop only Settings can fix, found by the read before a fill, says to sav
     assert.equal(state.step, 'review');
     assert.deepEqual(r.calls.said.at(-1), [`The website changed this car since it was read. The description no longer matches it: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales". After you save Settings, the template writes the description again; if you edited it, click Reset to template. Then ${reopen}.`, 'error'], step);
   }
-  // a stop of the description's own beside it: the description needs fixing too
+  // an edited or Claude-written description is not written again by a Settings save: the line says to click Reset to template after it
+  for (const descriptionSource of ['edited', 'claude']) {
+    const own = staleReader(reviewState({ readAt: '', vehicle: car, settings, description, descriptionSource }), () => ({ ok: true, vehicle: { ...FRESH_CAR(), descriptionRaw: 'Comes with two keys.' } }));
+    await own.run();
+    assert.equal(own.calls.said.at(-1)[0], `The website changed this car since it was read. The description no longer matches it: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales". After you save Settings, click Reset to template to write the description again. Then click Open the Marketplace form again.`, descriptionSource);
+  }
+  // a stop of the description's own beside it: the description needs fixing too, and the line is pinned whole for each source
+  const staleLine = `The website changed this car since it was read. The description no longer matches it: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales"; "12000" isn't in the website's data for this car; Says 12,000 miles, but the website shows 20,986 miles. Fix the description, then click Open the Marketplace form again.`;
   const state = reviewState({ readAt: '', vehicle: car, settings, description: description.replace(/\d{1,3}(,\d{3})+ miles/, '12,000 miles') });
   const r = staleReader(state, () => ({ ok: true, vehicle: { ...FRESH_CAR(), descriptionRaw: 'Comes with two keys.' } }));
   assert.equal(await r.run(), false);
-  assert.match(r.calls.said.at(-1)[0], /^The website changed this car since it was read\. The description no longer matches it: Your role "2nd shift sales" has a number in it, [^]+\. Fix the description, then click Open the Marketplace form again\.$/);
+  assert.equal(r.calls.said.at(-1)[0], staleLine);
+  // and so for an edited or Claude-written description: a stop of its own gets no Settings sentence
+  for (const descriptionSource of ['edited', 'claude']) {
+    const own = staleReader(reviewState({ readAt: '', vehicle: car, settings, description: description.replace(/\d{1,3}(,\d{3})+ miles/, '12,000 miles'), descriptionSource }), () => ({ ok: true, vehicle: { ...FRESH_CAR(), descriptionRaw: 'Comes with two keys.' } }));
+    await own.run();
+    assert.equal(own.calls.said.at(-1)[0], staleLine, descriptionSource);
+  }
+  // a warning beside it (length or tone) only warns: the line still gives the Settings fix
+  const warned = staleReader(reviewState({ readAt: '', vehicle: car, settings, description: `${description}\nCOME SEE THIS TRUCK TODAY` }), () => ({ ok: true, vehicle: { ...FRESH_CAR(), descriptionRaw: 'Comes with two keys.' } }));
+  await warned.run();
+  assert.equal(warned.calls.said.at(-1)[0], `The website changed this car since it was read. The description no longer matches it: Your role "2nd shift sales" has a number in it, and every number in a description must match the website's data for the car; change it in Settings (Your role), for example to "Second shift sales". After you save Settings, the template writes the description again; if you edited it, click Reset to template. Then click Open the Marketplace form again.`);
+});
+
+// A price note's dollar amount that the website's two prices no longer back is
+// fixed in Settings too (rewriteTemplate.js price-note-amount: "check the note in
+// Settings"), so the status says to save Settings and not to fix the description.
+test('a price-note stop found by the read before a fill says to save Settings, not to fix the description', async () => {
+  const note = 'Tax and tags extra. $500 doc fee.';
+  const before = { ...FRESH_CAR(), priceBeforeFees: 26663 }; // $500 apart when the description was written
+  const settings = { ...reviewState().settings, priceNote: note };
+  const description = template.buildTemplateDescription({ vehicle: before, dealer: settings.dealer, salesperson: settings.salesperson, priceNote: note });
+  assert.deepEqual(template.ruleProblems(template.runGuardrails(description, { vehicle: before, dealer: settings.dealer, salesperson: settings.salesperson, priceNote: note, price: 27163 })), [], 'the description holds while the prices are $500 apart');
+  const state = reviewState({ readAt: '', vehicle: before, settings, description });
+  const r = staleReader(state, () => ({ ok: true, vehicle: { ...FRESH_CAR(), priceBeforeFees: 26677 } }));
+  assert.equal(await r.run(), false);
+  assert.equal(state.step, 'review');
+  assert.deepEqual(r.calls.said.at(-1), [`The website changed this car since it was read. The description no longer matches it: The price note says $500, but the website's two prices for this car differ by $486; check the note in Settings. After you save Settings, the template writes the description again; if you edited it, click Reset to template. Then click Open the Marketplace form again.`, 'error']);
+  // an edited or Claude-written description is not written again by a Settings save: the line says to click Reset to template after it
+  for (const descriptionSource of ['edited', 'claude']) {
+    const own = staleReader(reviewState({ readAt: '', vehicle: before, settings, description, descriptionSource }), () => ({ ok: true, vehicle: { ...FRESH_CAR(), priceBeforeFees: 26677 } }));
+    await own.run();
+    assert.equal(own.calls.said.at(-1)[0], `The website changed this car since it was read. The description no longer matches it: The price note says $500, but the website's two prices for this car differ by $486; check the note in Settings. After you save Settings, click Reset to template to write the description again. Then click Open the Marketplace form again.`, descriptionSource);
+  }
+  // a description without the note, beside the note's refused phrase: the missing note is the description's own stop, so the line keeps the description's fix
+  const refused = staleReader(reviewState({ readAt: '', settings: { ...settings, priceNote: 'Priced to sell, plus tax, title and registration.' } }), () => ({ ok: true, vehicle: FRESH_CAR() }));
+  await refused.run();
+  assert.deepEqual(refused.calls.said.at(-1), ['The website changed this car since it was read. The description no longer matches it: Doesn\'t include your dealership\'s price note: "Priced to sell, plus tax, title and registration."; Your dealership\'s price note says "priced to sell"; change the note in Settings. Fix the description, then click Open the Marketplace form again.', 'error']);
+  // the note's refused phrase on its own (the template carries the note): the Settings fix
+  const refusedOwn = { ...settings, priceNote: 'Priced to sell, plus tax, title and registration.' };
+  const alone = staleReader(reviewState({ readAt: '', settings: refusedOwn, description: template.buildTemplateDescription({ vehicle: FRESH_CAR(), dealer: refusedOwn.dealer, salesperson: refusedOwn.salesperson, priceNote: refusedOwn.priceNote }) }), () => ({ ok: true, vehicle: FRESH_CAR() }));
+  await alone.run();
+  assert.equal(alone.calls.said.at(-1)[0], `The website changed this car since it was read. The description no longer matches it: Your dealership's price note says "priced to sell"; change the note in Settings. After you save Settings, the template writes the description again; if you edited it, click Reset to template. Then click Open the Marketplace form again.`);
+  // and on an edited or Claude-written description: Reset to template after a Settings save
+  for (const descriptionSource of ['edited', 'claude']) {
+    const own = staleReader(reviewState({ readAt: '', settings: refusedOwn, description: template.buildTemplateDescription({ vehicle: FRESH_CAR(), dealer: refusedOwn.dealer, salesperson: refusedOwn.salesperson, priceNote: refusedOwn.priceNote }), descriptionSource }), () => ({ ok: true, vehicle: FRESH_CAR() }));
+    await own.run();
+    assert.equal(own.calls.said.at(-1)[0], `The website changed this car since it was read. The description no longer matches it: Your dealership's price note says "priced to sell"; change the note in Settings. After you save Settings, click Reset to template to write the description again. Then click Open the Marketplace form again.`, descriptionSource);
+  }
 });
 
 test('a car that sold, went sale-pending, turned new or lost its price since it was read is stopped before the form is filled', async () => {
@@ -3855,4 +4091,107 @@ test('the checking view has a Back button for a single post, and none for a queu
   assert.match(view(false), /<button type="button" class="plain" id="back">Back<\/button>/);
   assert.doesNotMatch(view(true), /id="back"/);
   assert.match(src, /function queueBar\(\)/, 'the queue bar is the queued car\'s way out');
+});
+
+// Open next To do item (sidepanel.js nextUpkeepRequest): the request for the next item is built from the
+// lists as they are stored. It carries what that item needs to open its listing and fill a price: the kind;
+// a take-down's reason, and an empty one for a price item; a price item's new price; the price its listing
+// has now (the posted entry's price); the listing's link, from the posted entry and not from the To do row, whose url is the car's
+// page on the dealer's website; and its name, the posted entry's first. nextUpkeepItem
+// (rescan.js, pinned in rescan.test.js) picks the item. Compiled as written, with the real nextUpkeepItem and
+// storage keys, and a stub for the one storage read.
+test('the Open next To do item request carries the fields of the item it opens, and none when storage cannot be read', async () => {
+  const ORIGIN = 'https://www.example-motors.test';
+  const k = siteKeys(ORIGIN);
+  const stored = {
+    [k.diff]: {
+      takenAt: '2026-10-28T09:00:00.000Z',
+      takeDown: [{ vin: 'TKD', name: 'Car T from the scan', yours: true, why: 'not-pre-owned', url: 'https://www.example-motors.test/used/car-t/' }],
+      priceUpdates: [{ vin: 'PRC', name: 'Car P from the scan', yours: true, from: 22500, to: 19500, change: -3000, url: 'https://www.example-motors.test/used/car-p/' }], // from is not its posted price (21000): the listed price comes from the posted entry
+    },
+    [k.posted]: {
+      TKD: { price: 18000, postedAt: '2026-10-20T10:00:00.000Z', name: 'Car T', listingUrl: 'https://www.facebook.com/marketplace/item/111/' },
+      PRC: { price: 21000, postedAt: '2026-10-20T10:00:00.000Z', name: 'Car P', listingUrl: 'https://www.facebook.com/marketplace/item/222/' },
+    },
+  };
+  const up = { origin: ORIGIN, vin: 'PRC' }; // the car just finished is the price row's: the take-down comes first, so it is next
+  const ask = (get) => compile('nextUpkeepRequest', { up, siteKeys, nextUpkeepItem, state: { settings: {}, dealerTabId: 4 }, panelWindowId: 2, chrome: { storage: { local: { get } } } })();
+  const readStored = async (keys) => Object.fromEntries(keys.map((key) => [key, stored[key]]));
+  const fields = (r) => ({ kind: r.kind, vin: r.vin, why: r.why, price: r.price, listedPrice: r.listedPrice, listingUrl: r.listingUrl, name: r.name });
+
+  const takeDown = await ask(readStored);
+  assert.deepEqual(fields(takeDown), { kind: 'takeDown', vin: 'TKD', why: 'not-pre-owned', price: null, listedPrice: 18000, listingUrl: 'https://www.facebook.com/marketplace/item/111/', name: 'Car T' });
+  up.vin = 'TKD'; // now the take-down's car is the one just finished, so the price row is next
+  const price = await ask(readStored);
+  assert.deepEqual(fields(price), { kind: 'price', vin: 'PRC', why: '', price: 19500, listedPrice: 21000, listingUrl: 'https://www.facebook.com/marketplace/item/222/', name: 'Car P' });
+  assert.deepEqual([price.origin, price.dealerTabId, price.windowId], [ORIGIN, 4, 2]);
+  assert.equal(await ask(async () => { throw new Error('storage is unavailable'); }), null, 'a failed read gives no request');
+});
+
+// A car the website no longer lists is not in the saved snapshot, so its name comes from the To do row when
+// its posted entry carries none: the popup's own request names it from the snapshot, where it has none to give.
+test('the Open next To do item request names a car by its posted entry, else by its To do row, not by its VIN', async () => {
+  const ORIGIN = 'https://www.example-motors.test';
+  const k = siteKeys(ORIGIN);
+  const stored = {
+    [k.diff]: { takenAt: '2026-10-28T09:00:00.000Z', takeDown: [{ vin: 'GONE', name: 'Car G from the To do row', yours: true, why: 'gone' }], priceUpdates: [] },
+    [k.posted]: { GONE: { price: 18000, postedAt: '2026-10-20T10:00:00.000Z' } }, // no name on the posted entry
+  };
+  const request = () => compile('nextUpkeepRequest', { up: { origin: ORIGIN, vin: 'OTHER' }, siteKeys, nextUpkeepItem, state: { settings: {}, dealerTabId: 4 }, panelWindowId: 2, chrome: { storage: { local: { get: async (keys) => Object.fromEntries(keys.map((key) => [key, stored[key]])) } } } })();
+  assert.equal((await request()).name, 'Car G from the To do row');
+  stored[k.posted].GONE.name = 'Car G';
+  assert.equal((await request()).name, 'Car G', 'the posted entry\'s name first');
+});
+
+test('the Open next To do item request follows the To do order and the pilot flags', async () => {
+  const ORIGIN = 'https://www.example-motors.test';
+  const k = siteKeys(ORIGIN);
+  const stored = {
+    [k.diff]: {
+      takenAt: '2026-10-28T09:00:00.000Z',
+      takeDown: [
+        { vin: 'TKA', name: 'Car A', yours: true, why: 'gone' },
+        { vin: 'TKB', name: 'Car B', yours: true, why: 'gone' },
+      ],
+      priceUpdates: [],
+    },
+    [k.posted]: {
+      TKA: { price: 18000, postedAt: '2026-10-20T10:00:00.000Z', name: 'Car A', listingUrl: 'https://www.facebook.com/marketplace/item/333/' },
+      TKB: { price: 17000, postedAt: '2026-10-20T10:00:00.000Z', name: 'Car B', listingUrl: 'https://www.facebook.com/marketplace/item/444/' },
+    },
+    [k.pilot]: {
+      flags: [
+        { vin: 'TKA', kind: 'takeDown', flaggedAt: '2026-10-25T09:00:00.000Z' },
+        { vin: 'TKB', kind: 'takeDown', flaggedAt: '2026-10-01T09:00:00.000Z' },
+      ],
+    },
+  };
+  const up = { origin: ORIGIN, vin: 'SOLD' }; // the car just finished is on neither list
+  const nextVin = (settings) => compile('nextUpkeepRequest', { up, siteKeys, nextUpkeepItem, state: { settings, dealerTabId: 4 }, panelWindowId: 2, chrome: { storage: { local: { get: async (keys) => Object.fromEntries(keys.map((key) => [key, stored[key]])) } } } })().then((r) => r && r.vin);
+  assert.equal(await nextVin({ todoOrder: 'listed' }), 'TKA', 'the scan\'s own order gives the first row');
+  assert.equal(await nextVin({ todoOrder: 'oldest' }), 'TKB', 'oldest first gives the row flagged first');
+});
+
+// A price row whose listing got its price after the scan began waits for the next scan (priceItemWaits, the rule the
+// To do tab uses too, popup.js): the request passes it over, so it never offers a car the tab draws no button for.
+test('the Open next To do item request offers no price row that waits for the next scan', async () => {
+  const ORIGIN = 'https://www.example-motors.test';
+  const k = siteKeys(ORIGIN);
+  const stored = {
+    [k.diff]: {
+      takenAt: '2026-10-28T09:00:00.000Z',
+      takeDown: [],
+      priceUpdates: [
+        { vin: 'WAIT', name: 'Car W from the scan', yours: true, from: 21000, to: 19500, change: -1500 },
+        { vin: 'READY', name: 'Car R from the scan', yours: true, from: 18000, to: 17500, change: -500 },
+      ],
+    },
+    [k.posted]: {
+      WAIT: { price: 19500, postedAt: '2026-10-20T10:00:00.000Z', updatedAt: '2026-10-29T08:00:00.000Z', name: 'Car W', listingUrl: 'https://www.facebook.com/marketplace/item/555/' },
+      READY: { price: 18000, postedAt: '2026-10-20T10:00:00.000Z', name: 'Car R', listingUrl: 'https://www.facebook.com/marketplace/item/666/' },
+    },
+  };
+  const request = (vin) => compile('nextUpkeepRequest', { up: { origin: ORIGIN, vin }, siteKeys, nextUpkeepItem, state: { settings: {}, dealerTabId: 4 }, panelWindowId: 2, chrome: { storage: { local: { get: async (keys) => Object.fromEntries(keys.map((key) => [key, stored[key]])) } } } })();
+  assert.equal((await request('OTHER')).vin, 'READY', 'WAIT is passed over: its listing got the price after the scan, so the To do tab draws no button for it');
+  assert.equal(await request('READY'), null, 'with READY finished, only the waiting WAIT is left, and nothing is offered');
 });

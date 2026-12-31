@@ -35,7 +35,8 @@ Which version do I have? `chrome://extensions` shows it under the name, and **Se
 7. Click **Rescan website** any time (or let the automatic rescans do it). **To do** shows what to take down (sold, or gone sale-pending), what to reprice (with your listing price next to the website's), and what's new.
    - **Open & update price** opens your listing in a new tab. Click **Edit listing** on Facebook; the side panel reads the car on the website again just before it opens the listing (it stops and says why if the car is gone, sold or sale-pending, no longer passes the pre-owned check, or has no new price), puts the price the website shows then in the Price box the moment it appears and tells you what the box shows. Click **Update** yourself. The panel notices the new price on the listing and ticks the item off.
    - **Open listing** on a sold car opens your listing. Click **Mark as sold** (or **Delete**) yourself; the panel notices and ticks the item off.
-   - **Updated** and **Taken down** tick an item off by hand if you did it another way.
+   - After you finish an item you opened from To do, the panel offers **Open next To do item** when a To do item for another car has a button to open it (**Open listing** or **Open & update price**); it opens that item's listing, and you take the same steps there.
+   - **Updated** and **Taken down** in the popup tick an item off by hand if you did it another way.
 
 Already listed a car by hand? Use **Mark posted** so rescans watch it too.
 
@@ -60,7 +61,7 @@ Six live runs on Sept 27, 2026 shaped the fill code: Facebook draws dropdown lis
 
 ## Settings
 
-- **You**: name and role, used in every description's sign-off ("I'm [name], [role] at [dealership]"). Posing as a private seller isn't allowed. Every number in a description must match the website's data for the car, so a number in either (such as "2nd shift sales") keeps the Marketplace form shut for nearly every car, unless your dealership's name, city or ZIP has the same number; set-up and Settings say so under the field as you type (and set-up's address step, when the dealership typed there no longer has the number; a screen reader hears it once, when it appears), and the side panel's reason and checks line name the setting and say the fix is in Settings. A dealership name that reads as a price or a mileage (such as "8 Mile Auto") gets the same warning; a number alone in it is fine.
+- **You**: name and role, used in every description's sign-off ("I'm [name], [role] at [dealership]"). Posing as a private seller isn't allowed. Every number in a description must match the website's data for the car, so a number in either (such as "2nd shift sales") keeps the Marketplace form shut for nearly every car, unless your dealership's name, city or ZIP has the same number; set-up and Settings say so under the field as you type (and set-up's address step, when the dealership typed there no longer has the number; a screen reader hears it once, when it appears), and the side panel's reason and checks line name the setting and say the fix is in Settings. A dealership name that reads as a price or a mileage (such as "8 Mile Auto") gets the same warning; a number alone in it is fine. A number that every ticked store's name holds is not flagged either, unless a car on the lot names no store, or the role or name reads as a price or a mileage.
 - **Your store**: only cars at ticked stores count as ready.
 - **Dealership**: name, city, state, ZIP. The scan fills these from the store's address on the website itself (its structured data) when it shows one, and leaves blank any part it does not give for you to type; what you type wins. Marketplace's location box suggests every town with the same name (many towns share a name across states; the pilot's Waynesburg exists in Ohio and Kentucky too), and Lot Current only accepts a suggestion in your state.
 - **Your profile follows you.** Your name, role, closing line, listing defaults, Terms acceptance and rewrite-service address follow you to any dealership website; the dealership part (name, address, stores, price basis, price note and daily cap) belongs to that dealership's website and does not travel to another site. Both are kept in Chrome's synced storage, so they come back after clearing a website's data or reloading the extension, and appear on any computer where you're signed in to Chrome (the rewrite-service key stays on the computer it was typed on). Signing in to a Lot Current account (**Account**, below) does not move these settings into it: the account gets the name you join with, your posted list and your numbers, including the ones from before you signed in.
@@ -105,7 +106,7 @@ To pass, at least two of them must say pre-owned, or one must and the car's page
 ## For development
 
 ```
-npm test              # 2043 unit tests, many on real records from the site (Node 22 or newer, no dependencies)
+npm test              # 2152 unit tests, many on real records from the site (Node 22 or newer, no dependencies)
 npm install           # Playwright, for the end-to-end tests
 npx playwright install chromium
 npm run test:e2e      # ten e2e flows against mock sites: popup/rescan, post, queue, wizard + background rescan, upkeep, standard vehicle data, DealerOn + Dealer.com, posting from the side panel, dealer-branding crop, and the manager view's sample page and CSV

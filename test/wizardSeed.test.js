@@ -12,10 +12,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixtures, fakeDealerPage, fakeChrome, vehicle, MY_STORE } from './helpers.js';
+import { fixtures, fakeDealerPage, fakeChrome, vehicle, snapshot, MY_STORE } from './helpers.js';
 import { wiz, wizardHtml, startWizard, handleWizardClick, handleWizardChange, TAB_GONE } from '../extension/wizard.js';
 import { STORAGE_FULL } from '../extension/src/storage.js';
-import { withDefaults, PROFILE_KEY } from '../extension/src/settings.js';
+import { settingNumberWarning } from '../extension/src/rewriteTemplate.js';
+import { withDefaults, PROFILE_KEY, suggestedPriceNote } from '../extension/src/settings.js';
 import { siteKeys, SITES_KEY } from '../extension/src/storageKeys.js';
 
 const ORIGIN = 'https://example-dealer.test';
@@ -56,8 +57,8 @@ const profile = (origin) => ({
 
 // chrome for the wizard: local and sync storage, no tab addresses, and the
 // rescan permission held for the origins in `granted` (never asked for here).
-function browser({ local = {}, sync = {}, granted = [] } = {}) {
-  const page = fakeDealerPage({ records: RECORDS, origin: ORIGIN, name: 'Example Motors' });
+function browser({ local = {}, sync = {}, granted = [], records = RECORDS } = {}) {
+  const page = fakeDealerPage({ records, origin: ORIGIN, name: 'Example Motors' });
   const chrome = fakeChrome(page, local);
   chrome.storage.local.remove = async (keys) => { for (const key of [].concat(keys)) delete local[key]; };
   chrome.storage.sync = {
@@ -208,6 +209,8 @@ test('on a website with no settings and no profile, set-up still starts from the
   assert.equal(s.basis, 'website');
   assert.equal(s.autoRescan, false);
   assert.equal(s.salesperson.name, '');
+  assert.equal(wiz.scan.keptCars, null, 'an ordinary read is not held back, so it keeps no earlier scan\'s cars');
+  assert.match(unesc(html), /<div class="banner good">6 used cars read from Example Motors\. 3 stores found\.<\/div>/, 'the scan step shows the read\'s cars and stores in the good line');
   await handleWizardClick('wizQuit', ctx);
 });
 
@@ -338,4 +341,110 @@ test('a storage error shown on the Permission step goes once Allow automatic res
   assert.equal(wiz.error, '', 'the grant and the save after it both went through');
   assert.doesNotMatch(html, /Clear the numbers on the Numbers tab/);
   assert.match(html, /Permission granted\. Automatic rescans are on\./);
+});
+
+// The text the You step's warning under a field shows, with its tags and entities gone.
+const warningText = (id) => unesc(((new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</div>`).exec(html)) || [])[1] || '').replace(/<[^>]+>/g, '').trim();
+const storeBox = (name) => inputs().find((i) => i.className === 'wizStore' && i.value === name);
+const STORE = MY_STORE.myStores[0];
+
+test('set-up\'s store step ticks the box of a saved store name with a space at either end, as its hint says, and Next keeps the name as the website lists it', async () => {
+  browser({ local: { [k.settings]: { ...structuredClone(STORED), myStores: [`${STORE} `] }, [k.snapshot]: snapshot([['usedNormal', {}]]) } });
+  await start();
+  await nextUntil('store');
+  assert.match(html, /your earlier choice is ticked/, 'the hint says the saved choice is ticked');
+  assert.equal(storeBox(STORE).checked, true, 'and the box for that store is ticked');
+  await nextUntil('you');
+  assert.deepEqual(wiz.settings.myStores, [STORE], 'Next keeps the store by the name the website lists');
+});
+
+test('set-up\'s first read keeps a saved store name with a space at either end as the website lists it, so the store stays ticked', async () => {
+  browser({ local: { [k.settings]: { ...structuredClone(STORED), myStores: [`${STORE} `] } } });
+  await start();
+  await nextUntil('store');
+  assert.deepEqual(wiz.settings.myStores, [STORE], 'the first read keeps the ticked store, by its listed name');
+  assert.match(html, /your earlier choice is ticked/);
+  assert.equal(storeBox(STORE).checked, true);
+});
+
+test('set-up\'s You step keeps the role\'s warning while a car on the read names no store, though the ticked store holds the number, and drops it once every car is named', async () => {
+  const dealer = { name: 'Example Motors', city: 'Springfield', state: 'OH', zip: '43210' };
+  const settings = { ...structuredClone(STORED), myStores: ['Route 2 Motors'], salesperson: { name: 'Sam', title: 'Team 2' }, dealer };
+  const records = (blankFirst) => RECORDS.map((r, i) => {
+    const store = blankFirst && i === 0 ? '' : 'Route 2 Motors';
+    return { ...structuredClone(r), extra_fields: { ...r.extra_fields, meta_location: store, location_rt: store } };
+  });
+  const plain = settingNumberWarning('role', 'Team 2', dealer);
+  assert.notEqual(plain, '', 'the role\'s number is one the dealership does not hold');
+  browser({ local: { [k.settings]: settings }, records: records(true) });
+  await start();
+  await nextUntil('you');
+  assert.equal(warningText('wizTitleWarn'), plain, 'the car with no store name still fails the number check');
+  browser({ local: { [k.settings]: settings }, records: records(false) });
+  await start();
+  await nextUntil('you');
+  assert.equal(warningText('wizTitleWarn'), '', 'every car is named, so the ticked store holds the number');
+});
+
+test('set-up\'s You step counts the stores over the lot Settings reads: a read held back keeps the last scan\'s lot, so a car on that lot with no store name keeps the role\'s warning', async () => {
+  const dealer = { name: 'Example Motors', city: 'Springfield', state: 'OH', zip: '43210' };
+  const settings = { ...structuredClone(STORED), myStores: ['Route 2 Motors'], salesperson: { name: 'Sam', title: 'Team 2' }, dealer };
+  const plain = settingNumberWarning('role', 'Team 2', dealer);
+  assert.notEqual(plain, '', 'the role\'s number is one the dealership does not hold');
+  // twelve cars on the last scan, all at the ticked store but the first, which names no store
+  const lot = Array.from({ length: 12 }, (_, i) => ['usedNormal', { vin: `LOT${i}`, extra_fields: { meta_location: i ? 'Route 2 Motors' : '', location_rt: i ? 'Route 2 Motors' : '' } }]);
+  // this read finds one car, at the ticked store: most of the lot is missing, so the read is held back and the last scan's lot stands
+  const one = RECORDS.slice(0, 1).map((r) => ({ ...structuredClone(r), extra_fields: { ...r.extra_fields, meta_location: 'Route 2 Motors', location_rt: 'Route 2 Motors' } }));
+  browser({ local: { [k.settings]: settings, [k.snapshot]: snapshot(lot, settings) }, records: one });
+  await start();
+  await nextUntil('you');
+  assert.equal(warningText('wizTitleWarn'), plain, 'the car with no store name on the last scan keeps the warning, as Settings keeps it');
+});
+
+test('set-up\'s first read drops a saved store the website no longer lists, so no car is held back as at another store', async () => {
+  browser({ local: { [k.settings]: { ...structuredClone(STORED), myStores: ['Gone Motors'] } } });
+  await start();
+  await nextUntil('store');
+  assert.equal(wiz.settings.myStores.includes('Gone Motors'), false, 'the store the website does not list is not kept');
+  assert.ok(wiz.scan.ready > 0, 'the cars the website lists as ready are still ready, with no store filter');
+});
+
+test('set-up\'s store step draws the boxes of the lot Settings reads: a read held back keeps the last scan\'s stores, so the store ticked there stays ticked through Next', async () => {
+  const settings = { ...structuredClone(STORED), myStores: ['Route 2 Motors'] };
+  // twelve cars on the last scan, all at the ticked store
+  const lot = Array.from({ length: 12 }, (_, i) => ['usedNormal', { vin: `LOT${i}`, extra_fields: { meta_location: 'Route 2 Motors', location_rt: 'Route 2 Motors' } }]);
+  // this read finds one car, at another store: most of the lot is missing, so the read is held back
+  const one = RECORDS.slice(0, 1).map((r) => ({ ...structuredClone(r), extra_fields: { ...r.extra_fields, meta_location: 'Other Store', location_rt: 'Other Store' } }));
+  browser({ local: { [k.settings]: settings, [k.snapshot]: snapshot(lot, settings) }, records: one });
+  await start();
+  await nextUntil('store');
+  assert.equal(storeBox('Route 2 Motors')?.checked, true, 'the box of the store the lot is at is drawn, and ticked');
+  assert.equal(storeBox('Other Store'), undefined, 'the store only this read names has no box');
+  await nextUntil('you');
+  assert.deepEqual(wiz.settings.myStores, ['Route 2 Motors'], 'Next keeps the store');
+});
+
+test('a held-back read\'s scan line gives this read\'s count and the kept lot\'s count and stores', async () => {
+  const settings = { ...structuredClone(STORED), myStores: ['Route 2 Motors'] };
+  const lot = Array.from({ length: 12 }, (_, i) => ['usedNormal', { vin: `LOT${i}`, extra_fields: { meta_location: 'Route 2 Motors', location_rt: 'Route 2 Motors' } }]);
+  const one = RECORDS.slice(0, 1).map((r) => ({ ...structuredClone(r), extra_fields: { ...r.extra_fields, meta_location: 'Other Store', location_rt: 'Other Store' } }));
+  browser({ local: { [k.settings]: settings, [k.snapshot]: snapshot(lot, settings) }, records: one });
+  await start();
+  await nextUntil('scan');
+  await handleWizardClick('wizScan', ctx); // Read the website again (Next ran the first read): wiz.step stays on the scan step
+  assert.equal(wiz.step, 'scan');
+  assert.match(unesc(html), /1 used car read from Example Motors this time, but held back, so the last scan's 12 used cars are kept\. 1 store found among them\./);
+});
+
+test('a held-back read\'s ready count and Price step are the kept lot\'s, as Settings judges it: set-up counts the cars Settings holds, and its Price step suggests the doc fee that lot shows', async () => {
+  const settings = { ...structuredClone(STORED), myStores: ['Route 2 Motors'] };
+  const lot = Array.from({ length: 12 }, (_, i) => ['usedNormal', { vin: `LOT${i}`, extra_fields: { meta_location: 'Route 2 Motors', location_rt: 'Route 2 Motors' } }]);
+  const one = RECORDS.slice(0, 1).map((r) => ({ ...structuredClone(r), extra_fields: { ...r.extra_fields, meta_location: 'Other Store', location_rt: 'Other Store' } }));
+  browser({ local: { [k.settings]: settings, [k.snapshot]: snapshot(lot, settings) }, records: one });
+  await start();
+  await nextUntil('price');
+  assert.equal(wiz.scan.ready, lot.length, 'the ready count is the last scan\'s cars, which Settings holds, not the one car this read found at another store');
+  const ram = vehicle('usedNormal');
+  assert.ok(ram.priceBeforeFees < ram.price, 'the fixture shows a lower second price');
+  assert.ok(unesc(html).includes(`Suggested: "${suggestedPriceNote(ram.price - ram.priceBeforeFees, 'beforeFees')}"`), 'the Price step suggests the doc-fee note the kept lot shows, not none for the one car this read found');
 });

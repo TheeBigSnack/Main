@@ -44,21 +44,26 @@ export const up = {
   origin: null, vin: null, kind: null, price: null, listingUrl: '', name: '', listedPrice: null,
   why: '', // a take-down's reason (src/rescan.js): 'not-pre-owned' is a car not sold, so its listing is deleted
   listingId: '', // the listing's id, from its saved link or from this car's own listing page once opened (onListing)
-  tabId: null, status: 'idle', // idle | checking | stopped | opening | open-failed | waiting | filled | done | gone
+  tabId: null, status: 'idle', // idle | checking | stopped | opening | open-failed | waiting | filled | done | gone | finding (the next To do item is being looked for)
   scanPrice: null, // a price update: the price the last scan found, when the website shows another one now
   basis: null, // a price update: the basis the read worked the price out on, kept on a listing that carries none (markPriceUpdated)
   note: '', filledShown: '', seen: null, error: '', fills: 0, stuck: false, boxShows: '',
   names: null, // the last scan's cars by VIN, read once for a take-down recorded without its name (namesakesNow)
   baseline: null, // { url, sold, unavailable } from the first read of the current page
   offTarget: false, // the tab is showing some other page
+  hasNext: false, // done: another To do item follows (ctx.nextItem), so Open next To do item is offered
 };
 let poller = null;
 let starts = 0; // the To do item being opened: a later one (or Not now) wins over a read still under way
+let finishes = 0; // each finish asks the next-item question; an answer to an earlier finish of the same item is not written
 const MAX_FILLS = 4; // a form that is still loading can overwrite the price once or twice
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const money = (n) => (typeof n === 'number' && Number.isFinite(n) ? '$' + Math.round(n).toLocaleString('en-US') : '—');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// the item is done, or the next To do item is being looked for: a listing read or an opening answered now sets nothing on
+// the panel, and a wait that ends starts no poll
+const over = () => up.status === 'done' || up.status === 'finding';
 
 // The listing id from a saved listing link, using the map's pattern.
 export function listingIdFrom(url, pattern) {
@@ -82,7 +87,7 @@ function stopPolling() {
 export async function startUpkeep(req, ctx) {
   stopPolling();
   const run = ++starts;
-  Object.assign(up, { active: true, origin: req.origin, vin: String(req.vin || '').toUpperCase(), kind: req.kind, why: String(req.why || ''), price: req.price || null, scanPrice: null, basis: null, listingUrl: listingLink(req.listingUrl, ctx.map()), name: req.name || req.vin, listedPrice: req.listedPrice || null, listingId: '', tabId: null, status: req.kind === 'price' ? 'checking' : 'opening', note: '', filledShown: '', seen: null, error: '', fills: 0, names: null, baseline: null, offTarget: false, stuck: false, boxShows: '' });
+  Object.assign(up, { active: true, origin: req.origin, vin: String(req.vin || '').toUpperCase(), kind: req.kind, why: String(req.why || ''), price: req.price || null, scanPrice: null, basis: null, listingUrl: listingLink(req.listingUrl, ctx.map()), name: req.name || req.vin, listedPrice: req.listedPrice || null, listingId: '', tabId: null, status: req.kind === 'price' ? 'checking' : 'opening', note: '', filledShown: '', seen: null, error: '', fills: 0, names: null, baseline: null, offTarget: false, stuck: false, boxShows: '', hasNext: false });
   ctx.render();
   if (up.kind === 'price') {
     let now;
@@ -109,9 +114,10 @@ export async function startUpkeep(req, ctx) {
   const url = up.listingUrl || map.yourListingsUrl;
   try {
     const tab = await chrome.tabs.create({ url, active: true });
-    if (run !== starts || !up.active) return; // another item, or Not now, meanwhile: the tab stays as it is
+    if (run !== starts || !up.active || over()) return; // another item, Not now, or the item finished, meanwhile: the tab stays as it is
     up.tabId = tab.id;
   } catch (e) {
+    if (run !== starts || !up.active || over()) return; // the failure is about an item that is no longer shown
     up.error = "Couldn't open the listing: " + ((e && e.message) || e);
     up.status = 'open-failed'; // no tab, so nothing to wait for: the person opens the listing by hand
     ctx.render();
@@ -121,7 +127,7 @@ export async function startUpkeep(req, ctx) {
   up.note = up.listingUrl ? '' : `No link to this car's own listing was saved, so this is Marketplace's Your listings page: open the listing for ${up.name} there.`;
   ctx.render();
   await sleep(1500);
-  if (run !== starts || !up.active) return; // closed meanwhile
+  if (run !== starts || !up.active || over()) return; // closed, or finished, meanwhile: no poll starts on it
   poller = setInterval(() => poll(ctx).catch(() => {}), 1500);
 }
 
@@ -175,14 +181,21 @@ export function namesakesOf(posted, vin, name, { takenDown = null, names = null 
 // (onListing then asks for the VIN, as if there were one). The last scan is
 // read only for a take-down recorded before names were kept, once per item.
 export async function namesakesNow() {
+  // The answer and its names belong to the car shown when this read started. Its fields and the run are read here,
+  // before the first await, because another To do item may start while the reads below wait.
+  const run = starts;
+  const { vin, name, origin, names: known } = up;
   try {
-    const k = siteKeys(up.origin);
+    const k = siteKeys(origin);
     const got = await chrome.storage.local.get([k.posted, k.takenDown]);
-    if (!up.names && takenDownList(got[k.takenDown]).some((t) => !t.name)) {
+    let names = known;
+    if (!known && takenDownList(got[k.takenDown]).some((t) => !t.name)) {
       const snap = (await chrome.storage.local.get(k.snapshot))[k.snapshot];
-      up.names = (snap && snap.vehicles) || {};
+      names = (snap && snap.vehicles) || {};
+      // a read for an item the panel has moved on from keeps its names to itself
+      if (run === starts) up.names = names;
     }
-    return namesakesOf(got[k.posted], up.vin, up.name, { takenDown: got[k.takenDown], names: up.names });
+    return namesakesOf(got[k.posted], vin, name, { takenDown: got[k.takenDown], names });
   } catch (e) {
     return null;
   }
@@ -216,6 +229,14 @@ export function onListing(seen, { id = '', yourListingsUrl = '', namesakes = 0 }
   return Boolean(seen.matchesName && seen.matchesPrice);
 }
 
+// Whether a take-down's listing page says it is gone: Marketplace shows "isn't available" on the listing's own address
+// and no name. That is a hint only. A page can say this for other reasons (a block, an error, a page still loading), so
+// it never finishes the item: the person confirms with I took it down. Only a known id counts.
+const REMOVED_NOTE = "This page says the listing isn't available. If you deleted it or marked it sold, click I took it down; if it is still listed, reload the page.";
+export function removedOwnListing(seen, id) {
+  return Boolean(id && seen && seen.matchesId && seen.unavailable && !seen.matchesName);
+}
+
 // What the poll says when it cannot read the listing tab (executeScript failed): a tab that has moved off Marketplace
 // is said so, since Lot Current reads a listing only on a Marketplace page; a tab on Marketplace is read again on the
 // next tick (''). Chrome hides a tab's address outside the Marketplace permission, so with no address the words say
@@ -234,6 +255,9 @@ async function poll(ctx) {
   if (!up.active || !up.tabId) return stopPolling();
   if (polling) return;
   polling = true;
+  // an item started, or Not now pressed, while this read is in flight: what it answers is not the current item's
+  const run = starts;
+  const stale = () => run !== starts || !up.active;
   try {
     const map = ctx.map();
     let seen;
@@ -241,9 +265,12 @@ async function poll(ctx) {
       const [inj] = await chrome.scripting.executeScript({ target: { tabId: up.tabId }, func: readListingInPage, args: [map, LISTING_SIGNS, expectFor(map)] });
       seen = inj && inj.result;
     } catch (e) {
+      if (stale()) return;
       // the tab closed, or is on a page Lot Current may not read (outside /marketplace/)
       let tab = null;
-      try { tab = await chrome.tabs.get(up.tabId); } catch (gone) { up.status = 'gone'; stopPolling(); ctx.render(); return; }
+      try { tab = await chrome.tabs.get(up.tabId); } catch (gone) { if (stale()) return; up.status = 'gone'; stopPolling(); ctx.render(); return; }
+      // a finished item, or one whose next item is being looked for, keeps its panel: an unreadable tab is not written on it
+      if (stale() || over()) return;
       const note = unreadTabNote(tab && tab.url, up.name);
       if (note && (!up.offTarget || up.note !== note)) {
         up.offTarget = true;
@@ -252,10 +279,11 @@ async function poll(ctx) {
       }
       return;
     }
-    if (!seen) return;
-    up.seen = seen;
+    if (stale() || !seen || over()) return;
     const id = knownId(map);
     const namesakes = id ? 0 : await namesakesNow();
+    if (stale() || over()) return; // an item started, or finished, while the posted list was read: this read is not its
+    up.seen = seen;
     const onTarget = onListing(seen, { id, yourListingsUrl: map.yourListingsUrl, namesakes });
     // the car's own listing page, found by its name and price: its id is what counts from now on
     if (onTarget && !id) up.listingId = listingIdFrom(seen.url, map.listingUrlPattern);
@@ -264,7 +292,9 @@ async function poll(ctx) {
       up.baseline = { url: seen.url, sold: seen.sold, unavailable: seen.unavailable };
       if (up.status === 'filled' && up.kind === 'price' && !onTarget) up.status = 'waiting'; // moved to another page after the fill
     }
-    const note = onTarget ? '' : offTargetNote(id, seen, namesakes);
+    // a take-down whose listing Marketplace shows as removed gets a note that asks the person to confirm it; it is never finished here
+    const removed = !onTarget && up.kind === 'takeDown' && removedOwnListing(seen, id);
+    const note = onTarget ? '' : removed ? REMOVED_NOTE : offTargetNote(id, seen, namesakes);
     if (up.offTarget !== !onTarget || (!onTarget && up.note !== note)) {
       up.offTarget = !onTarget;
       up.note = note;
@@ -285,6 +315,7 @@ async function poll(ctx) {
       if (seen.hasPriceBox && !boxHasIt && up.fills < MAX_FILLS && (up.status === 'waiting' || up.status === 'filled')) {
         up.fills += 1;
         const [inj] = await chrome.scripting.executeScript({ target: { tabId: up.tabId }, func: fillPriceInPage, args: [map, up.price] });
+        if (stale() || over()) return; // an item started, or finished, during the fill: this result is not written on the item shown now
         const r = inj && inj.result;
         if (r && r.ok) {
           up.status = 'filled';
@@ -317,15 +348,19 @@ async function poll(ctx) {
 
 // The diff without this car's items in the given lists; undefined when no
 // diff is stored, so nothing is written.
-function dropFromDiff(diff, lists) {
+function dropFromDiff(diff, lists, vin) {
   if (!diff || typeof diff !== 'object') return undefined;
   const next = { ...diff };
-  for (const list of lists) if (Array.isArray(next[list])) next[list] = next[list].filter((x) => x.vin !== up.vin);
+  for (const list of lists) if (Array.isArray(next[list])) next[list] = next[list].filter((x) => x.vin !== vin);
   return next;
 }
 
 async function finish(ctx, how) {
   stopPolling();
+  // A To do item started while the writes below wait must not change which car they write: the run and the car's
+  // fields are read here, before the first await.
+  const run = starts;
+  const { vin, origin, kind, basis, price: amount } = up;
   // The posted list, the item's flag in the pilot numbers and the diff are
   // changed from what is stored now, each under its key's lock
   // (src/storage.js): the popup and the worker write them too. A write that
@@ -336,8 +371,8 @@ async function finish(ctx, how) {
   // item for an open flag the listing already shows, and mergeFlags drops
   // that flag, src/sync.js), so the item would be in neither the numbers nor
   // the manager view.
-  const k = siteKeys(up.origin);
-  const price = up.kind === 'price';
+  const k = siteKeys(origin);
+  const price = kind === 'price';
   try {
     // a post taken down is kept in the take-down record first
     // (src/takenDown.js; the daily cap counts it from the day's log, or from
@@ -345,27 +380,83 @@ async function finish(ctx, how) {
     // scan (sold, gone or sale pending), so the website no longer listed the
     // car as ready
     if (!price) {
-      const entry = ((await chrome.storage.local.get(k.posted))[k.posted] || {})[up.vin];
-      if (entry && entry.mine !== false) await updateKey(k.takenDown, (log) => noteTakenDown(log, { vin: up.vin, postedAt: entry.postedAt, stillListed: false, listedBefore: entry.listedBefore === true, name: entry.name }));
+      const entry = ((await chrome.storage.local.get(k.posted))[k.posted] || {})[vin];
+      if (entry && entry.mine !== false) await updateKey(k.takenDown, (log) => noteTakenDown(log, { vin, postedAt: entry.postedAt, stillListed: false, listedBefore: entry.listedBefore === true, name: entry.name }));
     }
-    await updateKey(k.posted, (posted) => (price ? markPriceUpdated(posted || {}, up.vin, up.price, undefined, up.basis) : markTakenDown(posted || {}, up.vin)));
+    await updateKey(k.posted, (posted) => (price ? markPriceUpdated(posted || {}, vin, amount, undefined, basis) : markTakenDown(posted || {}, vin)));
     // pilot numbers: how long the item stayed open, and whether Lot Current
     // saw the change itself; a take-down closes the car's price item too, as
     // it leaves the diff with it (the popup's Taken down does the same), so
     // no price item stays open for a car that is down
-    await updatePilot(up.origin, (p) => resolveFlag(p, up.vin, price ? 'price' : null, { how }));
-    await updateKey(k.diff, (diff) => dropFromDiff(diff, price ? ['priceUpdates'] : ['takeDown', 'priceUpdates', 'needsALook']));
+    await updatePilot(origin, (p) => resolveFlag(p, vin, price ? 'price' : null, { how }));
+    await updateKey(k.diff, (diff) => dropFromDiff(diff, price ? ['priceUpdates'] : ['takeDown', 'priceUpdates', 'needsALook'], vin));
   } catch (e) {
-    up.error = storageErrorText(e);
-    ctx.render();
+    // the error is written and drawn only while the panel still shows this car, and not once the item is done or its next
+    // item is being looked up: an earlier finish saved the record, and a repeat finish writes the same values again, with later time stamps
+    if (run === starts && !over()) {
+      up.error = storageErrorText(e);
+      ctx.render();
+    }
     return;
   }
-  up.error = '';
+  // The record is written. The badge and the sync below are about it, so they go out whichever item the panel shows by
+  // now; the panel itself is written only while it still shows this car.
   chrome.runtime.sendMessage({ type: 'updateBadge' }).catch(() => {});
   // signed in: the worker syncs the change, so the manager view and colleagues see it now (fire and forget; Settings shows how it went)
-  if (accountsConfigured() && (await loadSession(chrome.storage.local))) chrome.runtime.sendMessage({ type: 'syncNow', origin: up.origin }).catch(() => {});
+  if (accountsConfigured() && (await loadSession(chrome.storage.local))) chrome.runtime.sendMessage({ type: 'syncNow', origin }).catch(() => {});
+  // closed, or another To do item started, meanwhile: the record is written and the view is left alone. So is the panel while
+  // Open next To do item looks up the next one (finding), when it was clicked during these writes.
+  if (run !== starts || !up.active || up.status === 'finding') return;
+  stopPolling(); // a poll that started while the writes were under way stops here, with the item done
+  // an error drawn while the account was read (a repeat finish's failed write, or a tab that failed to open) goes with done:
+  // the record was saved before that read, so the done panel shows none
+  up.error = '';
   up.status = 'done';
-  up.note = how === 'detected' ? (up.kind === 'price' ? `The listing now shows ${money(up.price)}.` : 'The listing shows it as sold or removed.') : 'Marked done.';
+  up.hasNext = false; // an answer an earlier finish of this item drew is not kept: the question below asks again
+  up.note = how === 'detected' ? (price ? `The listing now shows ${money(amount)}.` : 'The listing shows it as sold or removed.') : 'Marked done.';
+  ctx.render();
+  // whether another To do item follows: the done banner is drawn already, and the button comes with the answer
+  const ask = ++finishes;
+  const more = await hasNextItem(ctx);
+  if (ask !== finishes || run !== starts || !up.active || up.status !== 'done') return; // a later finish asked again, or closed, or another item started, meanwhile
+  up.hasNext = more;
+  if (more) ctx.render();
+}
+
+// Whether a To do item follows the one just finished: ctx.nextItem answers with
+// the next item's request (sidepanel.js nextUpkeepRequest), or with nothing. A
+// failure counts as nothing, so the done banner shows without the button.
+async function hasNextItem(ctx) {
+  try {
+    return Boolean(await ctx.nextItem?.());
+  } catch (e) {
+    return false;
+  }
+}
+
+// Open next To do item: the next item the To do tab offers opens. The status
+// becomes finding before anything is awaited, so the button is gone and a second
+// click starts nothing. A request starts that item, which checks a price first
+// as any item does; none (or a failure) brings the done banner back without
+// the button.
+async function openNextItem(ctx) {
+  if (up.status !== 'done' || !up.hasNext) return; // the button is not drawn then
+  up.status = 'finding';
+  ctx.render();
+  const run = starts;
+  let req = null;
+  try {
+    req = (await ctx.nextItem?.()) || null;
+  } catch (e) {
+    req = null; // a failure reads as no next item
+  }
+  if (run !== starts || !up.active || up.status !== 'finding') return; // Close, or another item, meanwhile
+  if (req) {
+    await startUpkeep(req, ctx);
+    return;
+  }
+  up.status = 'done';
+  up.hasNext = false;
   ctx.render();
 }
 
@@ -388,12 +479,13 @@ export function endUpkeep() {
   starts += 1; // a read or an opening still under way stops there
   up.active = false;
   up.status = 'idle';
+  up.hasNext = false;
 }
 
 export function upkeepHtml() {
   const title = up.kind === 'price' ? `Update the price: ${esc(up.name)}` : `Take down: ${esc(up.name)}`;
   const error = up.error ? `<div class="banner bad">${esc(up.error)}</div>` : '';
-  const note = up.note && up.status !== 'stopped' ? `<p class="hint" id="upkeepNote">${esc(up.note)}</p>` : '';
+  const note = up.note && up.status !== 'stopped' && up.status !== 'finding' ? `<p class="hint" id="upkeepNote">${esc(up.note)}</p>` : '';
   // Facebook's saved-car alerts are for a price that goes down, so the line is said only then
   const saversLine = up.listedPrice && up.price < up.listedPrice ? ' Facebook can let people who saved this car know about the new price; Lot Current doesn\'t.' : '';
   let body = '';
@@ -407,6 +499,7 @@ export function upkeepHtml() {
   }
   else if (up.status === 'gone') body = '<div class="banner warn">The listing tab was closed. Did you finish?</div>';
   else if (up.status === 'done') body = `<div class="banner good" id="upkeepDone">Done. ${esc(up.note)}</div>`;
+  else if (up.status === 'finding') body = '<p class="hint" id="upkeepFinding">Finding the next To do item…</p>';
   else if (up.kind === 'price') {
     body = up.stuck
       ? `<div class="banner warn" id="priceStuck">The Price box shows "${esc(up.boxShows)}", not ${money(up.price)}. Lot Current has filled it ${MAX_FILLS} times and the form keeps showing that price, so it has stopped filling. Type ${money(up.price)} in the Price box yourself, then click <b>Update</b>.</div>`
@@ -418,8 +511,11 @@ export function upkeepHtml() {
       ? `<div class="banner info" id="takeDownWaiting">On Facebook, click <b>Delete</b> on this listing: the website no longer lists the car as pre-owned, and it was not sold, so do not mark it sold. Lot Current will notice and mark it done.</div>`
       : `<div class="banner info" id="takeDownWaiting">On Facebook, click <b>Mark as sold</b> (or <b>Delete</b>) on this listing. Lot Current will notice and mark it done.</div>`;
   }
-  const buttons = up.status === 'done' || up.status === 'stopped'
-    ? `<button type="button" class="primary" id="upkeepClose">Close</button>`
+  // Open next To do item leads when another item follows, with Close plain beside it
+  const next = up.status === 'done' && up.hasNext ? `<button type="button" class="primary" id="upkeepNext">Open next To do item</button>` : '';
+  const close = `<button type="button" class="${next ? 'plain' : 'primary'}" id="upkeepClose">Close</button>`;
+  const buttons = up.status === 'done' || up.status === 'stopped' || up.status === 'finding'
+    ? `${next}${close}`
     : up.status === 'checking'
     ? `<button type="button" class="plain" id="upkeepCancel">Not now</button>`
     : `<button type="button" class="primary" id="upkeepDoneBtn">${up.kind === 'price' ? 'I updated it' : 'I took it down'}</button><button type="button" class="plain" id="upkeepCancel">Not now</button>`;
@@ -440,6 +536,9 @@ export async function handleUpkeepClick(id, ctx) {
     case 'upkeepClose':
       endUpkeep();
       ctx.onClose();
+      return true;
+    case 'upkeepNext':
+      await openNextItem(ctx);
       return true;
     default:
       return false;

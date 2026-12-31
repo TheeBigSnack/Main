@@ -671,6 +671,7 @@ test('a To do price item from a scan taken before the listing\'s price waits for
   assert.equal(waits(item, { ...listed, postedAt: at(3) }, d), true, 'posted after it too');
   // a listing published from a draft filled before the scan (drafts.js markDraftPosted) counts from the draft
   assert.equal(waits(item, { ...listed, postedAt: at(3), draftSavedAt: at(1) }, d), false);
+  assert.equal(waits(item, { ...listed, draftSavedAt: '2026-09-30T09:00:00.000Z', updatedAt: at(3) }, d), true, 'published from a draft and updated after the scan (Updated keeps the draft\'s time): from the update');
   // unknown times: as scanCar reads them, the item stands
   assert.equal(waits(item, synced, { ...d, takenAt: undefined }), false);
   assert.equal(waits(item, { name: 'Ram', price: 26663 }, d), false);
@@ -719,7 +720,296 @@ test('a To do price item for a car carried over unread is dated from when its de
   assert.equal(rescan.priceItemWaits(item, synced, { ...d, ...began, carriedReadAt: { [VIN.ram]: at(2) } }), true, 'read on the 2nd, before the update: waits');
   assert.equal(rescan.priceItemWaits(item, synced, { ...d, ...began, carriedReadAt: { [VIN.ram]: null } }), true, 'no read time: not priced, so it waits');
   assert.equal(rescan.priceItemWaits(item, synced, { ...d, ...began, carriedReadAt: { [VIN.ram]: '2026-10-03T09:30:00.000Z' } }), false, 'read after the update: the item stands');
+  assert.equal(rescan.priceItemWaits(item, synced, { ...d, ...began, carriedReadAt: { [VIN.ram]: at(3) } }), false, 'read the moment the listing was updated counts as after it, as scanCar reads it');
   assert.equal(rescan.priceItemWaits(item, synced, { ...d, ...began, carriedReadAt: { OTHER: at(2) } }), false, 'a car this scan read is dated from when it began, as before');
+});
+
+// The next To do item after one is done (upkeep.js, Open next To do item) is
+// the first take-down or price row the To do tab draws a button for, from the
+// top in the tab's order, passing over the car just finished (popup.js
+// viewTodo): take-downs first, a button only on your own items, and a price
+// update only when priceItemWaits says it does not wait.
+const at3 = (day) => `2026-10-0${day}T09:00:00.000Z`;
+const takeRow = (vin, extra = {}) => ({ vin, name: `Car ${vin}`, stock: vin, yours: true, why: 'gone', text: 'Gone from the website (sold or removed)', lastPrice: 20000, ...extra });
+const priceRow = (vin, extra = {}) => ({ vin, name: `Car ${vin}`, yours: true, from: 20000, to: 19000, change: -1000, ...extra });
+const pickNext = (r) => (r ? [r.kind, r.item.vin] : null);
+
+test('nextUpkeepItem is exported, and no list, or no item left on it, gives no next item', () => {
+  const next = rescan.nextUpkeepItem;
+  assert.equal(typeof next, 'function', 'rescan.js exports nextUpkeepItem');
+  assert.equal(next({ diff: null, posted: {} }, 'X'), null, 'no diff');
+  assert.equal(next({ diff: { takeDown: [], priceUpdates: [] }, posted: {} }, ''), null, 'nothing on either list');
+  assert.equal(next({ diff: { takeDown: [takeRow('A')], priceUpdates: [] }, posted: {} }, 'A'), null, 'the car just finished is the only one');
+});
+
+test('a To do list entry that is not an object is skipped, and the next item is the first entry that is', () => {
+  const next = rescan.nextUpkeepItem;
+  // a saved list may hold a null, a number, a string or an undefined where a row should be: nextUpkeepItem skips those and never throws on them
+  const diff = { takenAt: at3(2), takeDown: [null, 7, '', takeRow('TAKE')], priceUpdates: [undefined, priceRow('PRICE')] };
+  assert.deepEqual(pickNext(next({ diff, posted: {} }, '')), ['takeDown', 'TAKE'], 'the first take-down entry that is an object is the next item');
+  assert.deepEqual(pickNext(next({ diff, posted: {} }, 'TAKE')), ['price', 'PRICE'], 'then the first price update entry that is an object');
+  assert.deepEqual(pickNext(next({ diff, posted: {}, flags: [], order: 'oldest' }, '')), ['takeDown', 'TAKE'], 'the oldest-first order reads each entry\'s VIN too, and skips the same entries');
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [null, false], priceUpdates: [0, ''] }, posted: {} }, '')), null, 'with nothing but such entries, none is left');
+});
+
+test('a take-down is the next item before any price update, whichever list the scan put first', () => {
+  const next = rescan.nextUpkeepItem;
+  const diff = { takenAt: at3(2), priceUpdates: [priceRow('PRICE')], takeDown: [takeRow('TAKE')] };
+  assert.deepEqual(pickNext(next({ diff, posted: {} }, '')), ['takeDown', 'TAKE'], 'the tab draws Take down first');
+  assert.deepEqual(pickNext(next({ diff, posted: {} }, 'TAKE')), ['price', 'PRICE'], 'then the price update');
+  // the row itself, with what the side panel reads off it (sidepanel.js nextUpkeepRequest): a take-down's reason, a price update's new price
+  assert.deepEqual([next({ diff, posted: {} }, ''), next({ diff, posted: {} }, 'TAKE')], [{ kind: 'takeDown', item: diff.takeDown[0] }, { kind: 'price', item: diff.priceUpdates[0] }], 'the next item is the row itself');
+});
+
+test('a row that is not yours has no button, so the next item skips it', () => {
+  const next = rescan.nextUpkeepItem;
+  const diff = { takenAt: at3(2), takeDown: [takeRow('THEIRS', { yours: false }), takeRow('MINE')], priceUpdates: [] };
+  assert.deepEqual(pickNext(next({ diff, posted: {} }, '')), ['takeDown', 'MINE']);
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('THEIRS2', { yours: false })] }, posted: {} }, '')), null, 'a colleague\'s price update has none either');
+});
+
+test('a price update that waits for the next scan has no button, so the next item skips it', () => {
+  const next = rescan.nextUpkeepItem;
+  // WAIT's listing was priced after the scan began (updated on another computer); NOW's before it
+  const diff = { takenAt: at3(2), priceUpdates: [priceRow('WAIT'), priceRow('NOW')] };
+  const posted = { WAIT: { name: 'Car WAIT', price: 19500, updatedAt: at3(3) }, NOW: { name: 'Car NOW', price: 19000, updatedAt: at3(1) } };
+  assert.equal(rescan.priceItemWaits(diff.priceUpdates[0], posted.WAIT, diff), true, 'WAIT waits');
+  assert.equal(rescan.priceItemWaits(diff.priceUpdates[1], posted.NOW, diff), false, 'NOW stands');
+  assert.deepEqual(pickNext(next({ diff, posted }, '')), ['price', 'NOW']);
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), priceUpdates: [priceRow('WAIT')] }, posted }, '')), null, 'with nothing else, the waiting one is not offered');
+  // only a price update waits: the take-down of a car whose listing got its price after the scan began keeps its button, as the tab draws it
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow('WAIT')], priceUpdates: [priceRow('WAIT')] }, posted }, '')), ['takeDown', 'WAIT'], 'a take-down does not wait');
+  // the wait is the tab's (priceItemWaits on the saved diff): dated from when the scan began, and for a car the scan carried over unread, from when its details were read
+  const began = { startedAt: '2026-10-03T08:59:00.000Z', takenAt: '2026-10-03T09:05:00.000Z', priceUpdates: [priceRow('WAIT'), priceRow('NOW')] };
+  assert.deepEqual(pickNext(next({ diff: began, posted }, '')), ['price', 'NOW'], 'a scan that began before WAIT\'s update waits, though it finished after');
+  const carried = { startedAt: '2026-10-03T09:01:00.000Z', takenAt: '2026-10-03T09:05:00.000Z', carriedReadAt: { WAIT: at3(2) }, priceUpdates: [priceRow('WAIT'), priceRow('NOW')] };
+  assert.deepEqual(pickNext(next({ diff: carried, posted }, '')), ['price', 'NOW'], 'WAIT carried over unread, read before its update: it waits, though the scan began after');
+});
+
+test('the car just finished is passed over, its take-down and its price update alike, whatever the case of its whole VIN, and matched by its VIN alone', () => {
+  const next = rescan.nextUpkeepItem;
+  const diff = { takenAt: at3(2), takeDown: [takeRow('A')], priceUpdates: [priceRow('A'), priceRow('C')] };
+  assert.deepEqual(pickNext(next({ diff, posted: {} }, 'a')), ['price', 'C']);
+  assert.deepEqual(pickNext(next({ diff, posted: {} }, 'C')), ['takeDown', 'A']);
+  // a row whose VIN is in lower case is passed over once its car is finished in upper case, a take-down or a price update alike, and another car's row is still returned
+  const lowerTake = { takenAt: at3(2), takeDown: [takeRow('b')], priceUpdates: [] };
+  assert.equal(pickNext(next({ diff: lowerTake, posted: {} }, 'B')), null, 'the lower-case take-down of the car just finished is passed over');
+  const lowerTakes = { takenAt: at3(2), takeDown: [takeRow('b'), takeRow('C')], priceUpdates: [] };
+  assert.deepEqual(pickNext(next({ diff: lowerTakes, posted: {} }, 'B')), ['takeDown', 'C'], 'a different car\'s take-down is still returned');
+  const lowerPrice = { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('b'), priceRow('C')] };
+  assert.deepEqual(pickNext(next({ diff: lowerPrice, posted: {} }, 'B')), ['price', 'C'], 'the lower-case price update of the car just finished is passed over too');
+  // every letter of a VIN counts, in lower case or mixed case, and a row is matched by its VIN alone: not by the stock number a real row carries, nor by another car whose VIN starts or ends with the same characters
+  const wholeLower = { takenAt: at3(2), takeDown: [takeRow(VIN.ram.toLowerCase())], priceUpdates: [priceRow(VIN.ram.toLowerCase()), priceRow(VIN.wagoneer)] };
+  assert.deepEqual(pickNext(next({ diff: wholeLower, posted: {} }, VIN.ram)), ['price', VIN.wagoneer], 'rows carrying a whole VIN in lower case are passed over, every letter of it');
+  const mixed = VIN.ram.slice(0, 9).toLowerCase() + VIN.ram.slice(9);
+  const mixedRows = { takenAt: at3(2), takeDown: [takeRow(mixed)], priceUpdates: [priceRow(mixed), priceRow(VIN.wagoneer)] };
+  assert.deepEqual(pickNext(next({ diff: mixedRows, posted: {} }, VIN.ram)), ['price', VIN.wagoneer], 'rows carrying the VIN in mixed case are passed over too');
+  const wholeUpper = { takenAt: at3(2), takeDown: [takeRow(VIN.ram)], priceUpdates: [priceRow(VIN.ram), priceRow(VIN.wagoneer)] };
+  assert.deepEqual(pickNext(next({ diff: wholeUpper, posted: {} }, VIN.ram.toLowerCase())), ['price', VIN.wagoneer], 'a car finished under its whole VIN in lower case passes over its rows, every letter of it');
+  const stocked = { takenAt: at3(2), takeDown: [takeRow('b', { stock: 'S-B' })], priceUpdates: [priceRow('b', { stock: 'S-B' }), priceRow('C', { stock: 'S-C' })] };
+  assert.deepEqual(pickNext(next({ diff: stocked, posted: {} }, 'B')), ['price', 'C'], 'the car just finished is matched by its VIN, not by the stock number its rows carry');
+  const longer = { takenAt: at3(2), takeDown: [takeRow('b'), takeRow('BC')], priceUpdates: [] };
+  assert.deepEqual(pickNext(next({ diff: longer, posted: {} }, 'B')), ['takeDown', 'BC'], 'another car whose VIN starts with the finished VIN is still returned');
+  const sameEnd = VIN.hellcat.slice(0, 9) + VIN.ram.slice(9);
+  const ends = { takenAt: at3(2), takeDown: [takeRow(VIN.ram.toLowerCase()), takeRow(sameEnd)], priceUpdates: [] };
+  assert.deepEqual(pickNext(next({ diff: ends, posted: {} }, VIN.ram)), ['takeDown', sameEnd], 'another car sharing the last eight characters of the VIN is still returned');
+  // the case of every place counts, to the last: a VIN with a letter in all 17 places, in lower case on its row or as the car just finished
+  const letters = 'ABCDEFGHJKLMNPRST';
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(letters.toLowerCase())], priceUpdates: [] }, posted: {} }, letters)), null, 'a row carrying the VIN in lower case to its last letter is passed over');
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(letters)], priceUpdates: [] }, posted: {} }, letters.toLowerCase())), null, 'a car finished under its VIN in lower case to its last letter passes over its row');
+  // the whole VIN, never a part of it: a car whose VIN is the start or the end of the finished VIN, or ends with it, is another car
+  const afterRam = (other) => pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(VIN.ram.toLowerCase()), takeRow(other)], priceUpdates: [] }, posted: {} }, VIN.ram));
+  assert.deepEqual(afterRam(VIN.ram.slice(0, 16)), ['takeDown', VIN.ram.slice(0, 16)], 'another car whose VIN is the start of the finished VIN is still returned');
+  assert.deepEqual(afterRam(VIN.ram.slice(1)), ['takeDown', VIN.ram.slice(1)], 'another car whose VIN is the end of the finished VIN is still returned');
+  assert.deepEqual(afterRam(`X${VIN.ram}`), ['takeDown', `X${VIN.ram}`], 'another car whose VIN ends with the finished VIN is still returned');
+  // nor by anything else a row carries: a car whose stock number reads as the finished VIN, or that has the finished car's name, is another car
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow('b'), takeRow('C', { stock: 'B' })], priceUpdates: [] }, posted: {} }, 'B')), ['takeDown', 'C'], 'another car whose stock number is the finished VIN is still returned');
+  const twin = { name: '2019 Ram 1500 Classic Express' };
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow('b', twin), takeRow('C', twin)], priceUpdates: [] }, posted: {} }, 'B')), ['takeDown', 'C'], 'another car with the same name is still returned');
+  // the finished side in mixed case too, as the rows above: the whole VIN is upper-cased, whatever the case of each letter
+  assert.deepEqual(pickNext(next({ diff: wholeUpper, posted: {} }, mixed)), ['price', VIN.wagoneer], 'a car finished under its VIN in mixed case passes over its rows too');
+  // every letter a VIN can hold, U to Z too, which the letters above leave out
+  const vinLetters = `${letters}UVWXYZ`;
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(vinLetters.toLowerCase())], priceUpdates: [] }, posted: {} }, vinLetters)), null, 'a row carrying every letter a VIN can hold in lower case, U to Z too, is passed over');
+  // a price update alike: in lower case to its last letter, and matched by the whole VIN, not by the first 11 places another car of the same model, year and plant can share
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow(letters.toLowerCase())] }, posted: {} }, letters)), null, 'a price update carrying the VIN in lower case to its last letter is passed over');
+  const sibling = `${VIN.ram.slice(0, 11)}000001`;
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow(VIN.ram.toLowerCase()), priceRow(sibling)] }, posted: {} }, VIN.ram)), ['price', sibling], 'another car\'s price update, its VIN the same to place 11, is still returned');
+  // the whole finished VIN with more after it is another car's VIN, whatever its length
+  assert.deepEqual(afterRam(`${VIN.ram}X`), ['takeDown', `${VIN.ram}X`], 'another car whose VIN starts with the whole finished VIN is still returned');
+  // nor by a stock number two cars share
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow('b', { stock: 'S-1' }), takeRow('C', { stock: 'S-1' })], priceUpdates: [] }, posted: {} }, 'B')), ['takeDown', 'C'], 'another car with the finished car\'s stock number is still returned');
+  // the car just finished in lower case to U to Z, which the letters above leave out on that side
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(vinLetters)], priceUpdates: [] }, posted: {} }, vinLetters.toLowerCase())), null, 'a car finished under every letter a VIN can hold in lower case, U to Z too, passes over its row');
+  // a price update alike, as the take-downs above: in lower case to U to Z, matched by the whole VIN, never a start or an end of it or more around it, and never by its stock number
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow(vinLetters.toLowerCase())] }, posted: {} }, vinLetters)), null, 'a price update carrying every letter a VIN can hold in lower case, U to Z too, is passed over');
+  const priceAfterRam = (other) => pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow(VIN.ram.toLowerCase()), priceRow(other)] }, posted: {} }, VIN.ram));
+  assert.deepEqual(priceAfterRam(VIN.ram.slice(0, 16)), ['price', VIN.ram.slice(0, 16)], 'another car\'s price update, its VIN the start of the finished VIN, is still returned');
+  assert.deepEqual(priceAfterRam(VIN.ram.slice(1)), ['price', VIN.ram.slice(1)], 'another car\'s price update, its VIN the end of the finished VIN, is still returned');
+  assert.deepEqual(priceAfterRam(`${VIN.ram}X`), ['price', `${VIN.ram}X`], 'another car\'s price update, its VIN the whole finished VIN with more after it, is still returned');
+  assert.deepEqual(priceAfterRam(`X${VIN.ram}`), ['price', `X${VIN.ram}`], 'another car\'s price update, its VIN ending with the finished VIN, is still returned');
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('b'), priceRow('C', { stock: 'B' })] }, posted: {} }, 'B')), ['price', 'C'], 'another car\'s price update whose stock number is the finished VIN is still returned');
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('b', { stock: 'S-1' }), priceRow('C', { stock: 'S-1' })] }, posted: {} }, 'B')), ['price', 'C'], 'another car\'s price update with the finished car\'s stock number is still returned');
+  // a price update alike once the car is finished in lower case, as the take-downs above: to its last letter, and U to Z too
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow(letters)] }, posted: {} }, letters.toLowerCase())), null, 'a car finished under its VIN in lower case to its last letter passes over its price update');
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow(vinLetters)] }, posted: {} }, vinLetters.toLowerCase())), null, 'a car finished under every letter a VIN can hold in lower case, U to Z too, passes over its price update');
+  // both sides are upper-cased: the same lower-case VIN on the rows and on the car just finished matches too
+  assert.deepEqual(pickNext(next({ diff: wholeLower, posted: {} }, VIN.ram.toLowerCase())), ['price', VIN.wagoneer], 'rows carrying a whole VIN in lower case are passed over once the car is finished under that same lower-case VIN');
+  // nor by the name another car's price update shares, as the take-downs above, nor by the website address a row carries, which another car can share
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('b', twin), priceRow('C', twin)] }, posted: {} }, 'B')), ['price', 'C'], 'another car\'s price update with the same name is still returned');
+  const samePage = { url: `${STANDARD_ORIGIN}/used-vehicles/` };
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow('b', samePage), takeRow('C', samePage)], priceUpdates: [] }, posted: {} }, 'B')), ['takeDown', 'C'], 'another car with the finished car\'s address is still returned');
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('b', samePage), priceRow('C', samePage)] }, posted: {} }, 'B')), ['price', 'C'], 'another car\'s price update with the finished car\'s address is still returned');
+  // equal VINs, never a looser reading of them: a VIN one place away, in its check digit (the readers keep a VIN whose check digit is wrong, and the side panel's VIN check only flags it), is another VIN, a take-down or a price update alike
+  const checkTwin = `${VIN.ram.slice(0, 8)}1${VIN.ram.slice(9)}`;
+  assert.deepEqual(afterRam(checkTwin), ['takeDown', checkTwin], 'another car whose VIN differs from the finished VIN in its check digit alone is still returned');
+  assert.deepEqual(priceAfterRam(checkTwin), ['price', checkTwin], 'another car\'s price update, its VIN differing from the finished VIN in its check digit alone, is still returned');
+  // and so is a VIN with a mark in it, or with a letter where the finished VIN has the digit it looks like (adapters/dealerInspireNormalize.js keeps a VIN as the website writes it, only upper-cased)
+  const dashed = `${VIN.ram.slice(0, 11)}-${VIN.ram.slice(11)}`;
+  assert.deepEqual(afterRam(dashed), ['takeDown', dashed], 'another car whose VIN is the finished VIN with a dash in it is still returned');
+  const lookalike = `I${VIN.ram.slice(1)}`;
+  assert.deepEqual(afterRam(lookalike), ['takeDown', lookalike], 'another car whose VIN has an I where the finished VIN has a 1 is still returned');
+  // the car just finished is passed over whatever its row says besides the VIN: the take-down diffScans keeps beside a sale-pending car's price update (finishing the price update leaves it on the list), a take-down with no stock number, a price the website raised, and the basis every price item for your listing names
+  const ownTakeDown = (extra) => pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(VIN.ram, extra), takeRow(VIN.wagoneer)], priceUpdates: [] }, posted: {} }, VIN.ram));
+  assert.deepEqual(ownTakeDown({ why: 'sale-pending', text: 'Sale pending on the website' }), ['takeDown', VIN.wagoneer], 'the sale-pending take-down a finished price update leaves on the list is passed over with its car');
+  assert.deepEqual(ownTakeDown({ stock: '' }), ['takeDown', VIN.wagoneer], 'a take-down of the car just finished with no stock number is passed over too: the stock number never decides it');
+  const ownPrice = (extra) => pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('B', extra), priceRow('C')] }, posted: {} }, 'B'));
+  assert.deepEqual(ownPrice({ from: 19000, to: 20000, change: 1000 }), ['price', 'C'], 'a price the website raised is passed over once its car is finished');
+  assert.deepEqual(ownPrice({ basis: 'website' }), ['price', 'C'], 'a price update naming its basis, as every one for your listing does, is passed over once its car is finished');
+  // a price update alike, as the take-downs above: a VIN with a dash in it, or with an O where the finished VIN has a 0 (here its check digit), is another car's
+  assert.deepEqual(priceAfterRam(dashed), ['price', dashed], 'another car\'s price update, its VIN the finished VIN with a dash in it, is still returned');
+  const oForZero = `${VIN.ram.slice(0, 8)}O${VIN.ram.slice(9)}`;
+  assert.deepEqual(priceAfterRam(oForZero), ['price', oForZero], 'another car\'s price update, its VIN with an O where the finished VIN has a 0, is still returned');
+  // and so is a VIN with a space after it, which the same reader keeps as the website writes it: the finished VIN with more after it
+  const spaced = `${VIN.ram} `;
+  assert.deepEqual(afterRam(spaced), ['takeDown', spaced], 'another car whose VIN is the finished VIN with a space after it is still returned');
+  // whatever the website's reason, and whichever price basis the dealer chose: the take-down diffScans keeps beside the price update of a car the website no longer calls pre-owned, and a price item on the price before fees
+  assert.deepEqual(ownTakeDown({ why: 'not-pre-owned', text: 'Delete the listing: the car was not sold.' }), ['takeDown', VIN.wagoneer], 'the take-down of a car the website no longer calls pre-owned is passed over with its car');
+  assert.deepEqual(ownPrice({ basis: 'beforeFees' }), ['price', 'C'], 'a price update on the price before fees, the other basis a dealer can choose, is passed over once its car is finished');
+  // the car just finished under the VIN its To do row carries (the side panel passes it on as the row gives it): with a space after it, its own row is passed over, and the car whose VIN has no space after it is another car
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(spaced), takeRow(VIN.ram)], priceUpdates: [] }, posted: {} }, spaced)), ['takeDown', VIN.ram], 'a car finished under its VIN with a space after it passes over its own row, and the car whose VIN has no space is still returned');
+  // a price update alike, and a space before the VIN as after it: the finished VIN with more before it is another car's VIN
+  assert.deepEqual(priceAfterRam(` ${VIN.ram}`), ['price', ` ${VIN.ram}`], 'another car\'s price update, its VIN the finished VIN with a space before it, is still returned');
+  // I, O and Q too, which a VIN should not hold but a website can write (the lookalike VINs above): each in lower case matches its capital, on the rows or as the car just finished
+  const offLetters = 'IOQ';
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(offLetters.toLowerCase())], priceUpdates: [priceRow(offLetters.toLowerCase())] }, posted: {} }, offLetters)), null, 'rows carrying I, O and Q in lower case are passed over');
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(offLetters)], priceUpdates: [priceRow(offLetters)] }, posted: {} }, offLetters.toLowerCase())), null, 'a car finished under I, O and Q in lower case passes over its rows');
+  // every row of the car just finished, not only the first of each kind: two take-downs carrying its VIN, one in lower case and one in upper case, are both passed over
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow('b'), takeRow('B'), takeRow('C')], priceUpdates: [] }, posted: {} }, 'B')), ['takeDown', 'C'], 'both take-downs carrying the finished VIN are passed over');
+  // nor a VIN one place away in its model year (place 10): K (2019) and B (2011) give the same check digit, so both VINs pass the VIN check
+  const otherYear = `${VIN.ram.slice(0, 9)}B${VIN.ram.slice(10)}`;
+  assert.deepEqual(afterRam(otherYear), ['takeDown', otherYear], 'another car whose VIN differs from the finished VIN in its model year alone is still returned');
+  // a price update alike with a space after its VIN, as the take-down above: the finished VIN with more after it is another car's VIN
+  assert.deepEqual(priceAfterRam(spaced), ['price', spaced], 'another car\'s price update, its VIN the finished VIN with a space after it, is still returned');
+  // the car just finished under its VIN with a space before it, as the one with a space after it above: its own rows are passed over, a take-down or a price update alike
+  const leading = ` ${VIN.ram}`;
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow(leading)], priceUpdates: [priceRow(leading)] }, posted: {} }, leading)), null, 'a car finished under its VIN with a space before it passes over its own rows');
+  // upper-cased, never lower-cased: ı, the dotless i a Turkish keyboard types, is a lower-case letter whose capital is I (lower-cased, I is i and ı stays ı), so rows carrying it match the car finished under I
+  assert.equal(pickNext(next({ diff: { takenAt: at3(2), takeDown: [takeRow('\u0131')], priceUpdates: [priceRow('\u0131')] }, posted: {} }, 'I')), null, 'rows carrying ı, whose capital is I, are passed over once the car is finished under I');
+  // nor a VIN with a soft hyphen in it, which a website can put in a long word so it breaks across lines: a character no one sees is still a character of the VIN, though a comparison by collation (localeCompare) ignores it
+  const softHyphen = `${VIN.ram.slice(0, 11)}\u00AD${VIN.ram.slice(11)}`;
+  assert.deepEqual(afterRam(softHyphen), ['takeDown', softHyphen], 'another car whose VIN is the finished VIN with a soft hyphen in it is still returned');
+  // a row of the car just finished that has no button is passed over too, never brought back: its price update waits once Updated gave its listing a new price after the scan began
+  assert.deepEqual(pickNext(next({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('B'), priceRow('C')] }, posted: { B: { name: 'Car B', price: 19000, updatedAt: at3(3) } } }, 'B')), ['price', 'C'], 'the waiting price update of the car just finished is passed over, and the next car\'s is returned');
+});
+
+test('the order is the To do tab\'s: the scan\'s own, or oldest first by each kind\'s open flag, a car with no open flag last', () => {
+  const next = rescan.nextUpkeepItem;
+  const diff = { takenAt: at3(2), takeDown: [takeRow('NOFLAG'), takeRow('NEW'), takeRow('OLD')], priceUpdates: [] };
+  // NOFLAG's only flag is closed, so it has no open flag
+  const flags = [{ vin: 'NEW', kind: 'takeDown', flaggedAt: at3(4) }, { vin: 'OLD', kind: 'takeDown', flaggedAt: at3(1) }, { vin: 'NOFLAG', kind: 'takeDown', flaggedAt: at3(1), doneAt: at3(2), how: 'manual' }];
+  assert.deepEqual(pickNext(next({ diff, posted: {}, flags, order: 'listed' }, '')), ['takeDown', 'NOFLAG'], 'the scan\'s own order');
+  assert.deepEqual(pickNext(next({ diff, posted: {}, flags, order: 'oldest' }, '')), ['takeDown', 'OLD'], 'oldest first');
+  assert.deepEqual(pickNext(next({ diff, posted: {}, flags, order: 'oldest' }, 'OLD')), ['takeDown', 'NEW'], 'NOFLAG has no open flag, so it comes last');
+  assert.deepEqual(pickNext(next({ diff, posted: {}, flags }, '')), ['takeDown', 'NOFLAG'], 'no order given is the scan\'s own');
+  assert.deepEqual(pickNext(next({ diff, posted: {}, order: 'oldest' }, '')), ['takeDown', 'NOFLAG'], 'oldest first with no pilot record (Clear the numbers left none): no row has an open flag, so the scan\'s own');
+});
+
+test('the next item is the first take-down or price row with a button, from the top in the tab\'s order, for each order and each car just finished', () => {
+  const diff = {
+    takenAt: at3(2),
+    takeDown: [takeRow('T1', { yours: false }), takeRow('T2'), takeRow('T3'), takeRow('T4')],
+    priceUpdates: [priceRow('P1'), priceRow('P2'), priceRow('P3', { yours: false }), priceRow('P4')],
+  };
+  const posted = {
+    T2: { name: 'Car T2', price: 20000, postedAt: at3(1) },
+    T3: { name: 'Car T3', price: 20000, postedAt: at3(1) },
+    T4: { name: 'Car T4', price: 20000, postedAt: at3(1) },
+    P1: { name: 'Car P1', price: 19500, updatedAt: at3(3) }, // waits: priced after the scan began
+    P2: { name: 'Car P2', price: 19000, updatedAt: at3(1) },
+    P4: { name: 'Car P4', price: 19000, postedAt: at3(1) },
+  };
+  const flags = [{ vin: 'T3', kind: 'takeDown', flaggedAt: at3(1) }, { vin: 'T2', kind: 'takeDown', flaggedAt: at3(2) }, { vin: 'P4', kind: 'price', flaggedAt: at3(1) }, { vin: 'P2', kind: 'price', flaggedAt: at3(2) }];
+  const firstAfter = (order, finished) => pickNext(rescan.nextUpkeepItem({ diff, posted, flags, order }, finished));
+  // The buttons in the tab's order: listed T2 T3 T4 P2 P4; oldest T3 T2 T4 P4 P2.
+  // T1 and P3 are not yours and P1 waits, so none of them has a button.
+  assert.deepEqual(firstAfter('listed', ''), ['takeDown', 'T2']);
+  assert.deepEqual(firstAfter('listed', 'T2'), ['takeDown', 'T3'], 'the car just finished is passed over');
+  assert.deepEqual(firstAfter('listed', 'P2'), ['takeDown', 'T2'], 'take-downs come before price updates, whichever was finished');
+  assert.deepEqual(firstAfter('oldest', ''), ['takeDown', 'T3']);
+  assert.deepEqual(firstAfter('oldest', 'T3'), ['takeDown', 'T2']);
+  assert.deepEqual(firstAfter('oldest', 'T2'), ['takeDown', 'T3']);
+  assert.deepEqual(firstAfter('oldest', 'T4'), ['takeDown', 'T3']);
+  // with no take-down left, the first price row with a button in the same order: P1 waits and P3 is not yours
+  const priceAfter = (order, finished) => pickNext(rescan.nextUpkeepItem({ diff: { ...diff, takeDown: [] }, posted, flags, order }, finished));
+  assert.deepEqual(priceAfter('listed', ''), ['price', 'P2'], 'the scan\'s order: P2 is the first price row with a button');
+  assert.deepEqual(priceAfter('listed', 'P2'), ['price', 'P4'], 'the car just finished is passed over, its price update too');
+  assert.deepEqual(priceAfter('listed', 'P4'), ['price', 'P2']);
+  assert.deepEqual(priceAfter('oldest', ''), ['price', 'P4'], 'oldest first: P4 has the earliest open price flag');
+  assert.deepEqual(priceAfter('oldest', 'P4'), ['price', 'P2']);
+  assert.deepEqual(priceAfter('oldest', 'P2'), ['price', 'P4']);
+  assert.deepEqual(priceAfter('oldest', 'P1'), ['price', 'P4'], 'a car finished that has no button changes nothing');
+  // a button does not depend on a take-down's reason or a price's direction: a car the website no longer calls pre-owned (its listing is deleted) and a price the website raised come next like the others
+  assert.deepEqual(pickNext(rescan.nextUpkeepItem({ diff: { takenAt: at3(2), takeDown: [takeRow('DEMO', { why: 'not-pre-owned', text: 'Delete the listing: the car was not sold.' })], priceUpdates: [] }, posted: {} }, '')), ['takeDown', 'DEMO'], 'a take-down of a car not pre-owned');
+  assert.deepEqual(pickNext(rescan.nextUpkeepItem({ diff: { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('UP', { from: 19000, to: 20000, change: 1000 })] }, posted: {} }, '')), ['price', 'UP'], 'a price that went up');
+  assert.deepEqual(pickNext(rescan.nextUpkeepItem({ diff: { takenAt: at3(2), takeDown: [takeRow('PEND', { why: 'sale-pending', text: 'Sale pending on the website' })], priceUpdates: [] }, posted: {} }, '')), ['takeDown', 'PEND'], 'a take-down of a car the website marks sale-pending or sold');
+  // a scan held back as a website hiccup is still saved as the To do list (only its snapshot is not), and the tab draws its buttons
+  assert.deepEqual(pickNext(rescan.nextUpkeepItem({ diff: { takenAt: at3(2), unreliable: true, takeDown: [], priceUpdates: [priceRow('HELD')] }, posted: {} }, '')), ['price', 'HELD'], 'a held-back scan\'s items come next too');
+});
+
+test('the To do order reads a row\'s own kind of flag only, and a row with no flag or an equal flag time keeps the scan\'s order', () => {
+  const walk = (takeDown, flags) => {
+    const out = [];
+    for (let rows = takeDown; ;) {
+      const n = rescan.nextUpkeepItem({ diff: { takeDown: rows, priceUpdates: [] }, posted: {}, flags, order: 'oldest' });
+      if (!n) return out;
+      out.push(n.item.vin);
+      rows = rows.filter((r) => r.vin !== n.item.vin);
+    }
+  };
+  const car = (vin) => ({ vin, yours: true, name: vin });
+  assert.deepEqual(walk([car('T1'), car('T2')], [{ vin: 'T1', kind: 'price', flaggedAt: at3(1) }, { vin: 'T2', kind: 'takeDown', flaggedAt: at3(2) }]), ['T2', 'T1'], 'T1 has a price flag, not a take-down flag, so it comes after T2');
+  assert.deepEqual(walk([car('A'), car('B'), car('C')], [{ vin: 'C', kind: 'takeDown', flaggedAt: at3(1) }]), ['C', 'A', 'B'], 'the flagged row first, then the rows with no flag in the scan\'s order');
+  assert.deepEqual(walk([car('A'), car('B')], [{ vin: 'A', kind: 'takeDown', flaggedAt: at3(1) }, { vin: 'B', kind: 'takeDown', flaggedAt: at3(1) }]), ['A', 'B'], 'an equal flag time keeps the scan\'s order');
+  // a price row too: P1's take-down flag, still open from before its price moved (a scan with warnings keeps it), is not the age of its price update
+  const priceFlags = [{ vin: 'P1', kind: 'takeDown', flaggedAt: at3(1) }, { vin: 'P2', kind: 'price', flaggedAt: at3(2) }, { vin: 'P1', kind: 'price', flaggedAt: at3(3) }];
+  assert.equal(rescan.nextUpkeepItem({ diff: { takeDown: [], priceUpdates: [car('P1'), car('P2')] }, posted: {}, flags: priceFlags, order: 'oldest' }).item.vin, 'P2', 'P1\'s price flag is the newer one, so P2 comes first');
+});
+
+test('price updates come in the tab\'s order too: the scan\'s own, or oldest first by each one\'s open price flag, and one that waits has no button', () => {
+  const diff = {
+    takenAt: at3(2),
+    takeDown: [],
+    priceUpdates: [priceRow('P1'), priceRow('P2'), priceRow('P3', { yours: false }), priceRow('P4')],
+  };
+  const posted = {
+    P1: { name: 'Car P1', price: 19500, updatedAt: at3(3) }, // waits: priced after the scan began
+    P2: { name: 'Car P2', price: 19000, updatedAt: at3(1) },
+    P4: { name: 'Car P4', price: 19000, postedAt: at3(1) },
+  };
+  const flags = [{ vin: 'P2', kind: 'price', flaggedAt: at3(2) }, { vin: 'P4', kind: 'price', flaggedAt: at3(1) }];
+  assert.equal(rescan.priceItemWaits(diff.priceUpdates[0], posted.P1, diff), true, 'P1 waits');
+  assert.equal(rescan.priceItemWaits(diff.priceUpdates[1], posted.P2, diff), false, 'P2 stands');
+  const firstAfter = (order, finished) => pickNext(rescan.nextUpkeepItem({ diff, posted, flags, order }, finished));
+  assert.deepEqual(firstAfter('listed', ''), ['price', 'P2'], 'the scan\'s own order: P1 waits and P3 is not yours');
+  assert.deepEqual(firstAfter('listed', 'P2'), ['price', 'P4']);
+  assert.deepEqual(firstAfter('oldest', ''), ['price', 'P4'], 'oldest first by open flag');
+  assert.deepEqual(firstAfter('oldest', 'P4'), ['price', 'P2']);
+  assert.deepEqual(firstAfter('oldest', 'P2'), ['price', 'P4']);
+  const onlyWaitingAndTheirs = { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('P1'), priceRow('P3', { yours: false })] };
+  assert.equal(pickNext(rescan.nextUpkeepItem({ diff: onlyWaitingAndTheirs, posted, flags, order: 'listed' }, '')), null, 'a waiting item and a colleague\'s have no button, so none is left');
+  const lastOne = { takenAt: at3(2), takeDown: [], priceUpdates: [priceRow('P2')] };
+  assert.equal(pickNext(rescan.nextUpkeepItem({ diff: lastOne, posted, flags, order: 'listed' }, 'P2')), null, 'the car just finished was the last one');
 });
 
 // Updated on a listing that carries no basis records the basis its new price

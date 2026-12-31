@@ -11,7 +11,7 @@
 //
 // This file never clicks anything on the Facebook page.
 
-import { markPosted, basisPrice, postedBasis, pendingText, scanCar } from './src/rescan.js';
+import { markPosted, basisPrice, postedBasis, pendingText, scanCar, nextUpkeepItem } from './src/rescan.js';
 import { DECISION } from './src/classify.js';
 import { draftRecord, draftPill, draftScanCar } from './src/drafts.js';
 import { shortLocation, storeNames } from './src/normalize.js';
@@ -352,14 +352,15 @@ const dealerNamed = () => Boolean(String((state.settings && state.settings.deale
 const NO_DEALER_TEXT = "Add your dealership's name first. Click the Lot Current icon in Chrome's toolbar, then Settings, and type it in Dealership name: every description names the dealership.";
 
 // What fixes the description's stops when every one of them is a number in
-// Settings (rewriteTemplate.js settingNumberProblems): the description must
-// keep naming the role, the name and the dealership, so the fix is in
-// Settings, and a Settings save writes the template again
+// Settings (rewriteTemplate.js settingNumberProblems) or a price-note stop
+// that ends "the note in Settings" (noteBanned, noteSteer, price-note-amount):
+// the description must keep naming the role, the name and the dealership, so
+// the fix is in Settings, and a Settings save writes the template again
 // (reviewAfterSettings). '' when the description itself needs fixing. The
 // status line (fillBlocker, carStillCurrent) and the checks line say it.
 // Only a template description is written again by a Settings save
 // (reviewAfterSettings); an edited or rewritten one is only checked again.
-const settingsFix = (stops, source = 'template') => (stops.length && stops.every((p) => p.code === 'setting-number') ? (source === 'template' ? 'After you save Settings, the template writes the description again; if you edited it, click Reset to template.' : 'After you save Settings, click Reset to template to write the description again.') : '');
+const settingsFix = (stops, source = 'template') => (stops.length && stops.every((p) => p.code === 'setting-number' || /the note in Settings\.?$/.test(p.text)) ? (source === 'template' ? 'After you save Settings, the template writes the description again; if you edited it, click Reset to template.' : 'After you save Settings, click Reset to template to write the description again.') : '');
 
 // Why a description can't be typed into the form, or '' when it can. Every
 // way of opening or filling the form goes through this (Open the
@@ -371,8 +372,9 @@ const settingsFix = (stops, source = 'template') => (stops.length && stops.every
 // number, price, mileage or claim the website doesn't make, a banned phrase,
 // a missing role, VIN or price note. Length, capitals and emoji only warn.
 // When the only problems are numbers in Settings (a role such as "2nd shift
-// sales": rewriteTemplate.js settingNumberProblems), the fix is there, not in
-// the description: a Settings save writes the template again (reviewAfterSettings).
+// sales": rewriteTemplate.js settingNumberProblems) or price-note stops fixed
+// there (settingsFix), the fix is there, not in the description: a Settings
+// save writes the template again (reviewAfterSettings).
 function fillBlocker(description) {
   if (!dealerNamed()) return NO_DEALER_TEXT;
   const name = String(state.settings.dealer.name).trim();
@@ -1949,9 +1951,10 @@ async function downloadPhotos() {
 // ---------- rendering ----------
 
 // The problems that keep the form from being filled (fillBlocker), then the
-// ones that only warn (length and tone). When only numbers in Settings stop
-// it, the line says the fix is there (settingsFix): Open the Marketplace form
-// and Check fields are off meanwhile, so the status line's reason rarely shows.
+// ones that only warn (length and tone). When only numbers in Settings, or
+// price-note stops fixed there, stop it, the line says the fix is there
+// (settingsFix): Open the Marketplace form and Check fields are off meanwhile,
+// so the status line's reason rarely shows.
 function checksHtml(g, source = 'template') {
   if (!g) return '';
   if (g.ok) return `<div class="checks ok" id="checks">All checks passed: ${g.words} words; every number the checks found is in the website's data, price and mileage included; no banned phrases or flagged claims; dealership and your role named${noteFor() ? '; price note included' : ''}. The checks look for set words and numbers, so read it through before you publish.</div>`;
@@ -2691,10 +2694,49 @@ async function upkeepPriceNow(req) {
   return { ok: true, price: basisPrice(fresh.vehicle, basis), basis };
 }
 
+// The request for the To do item upkeep offers next, once the one it has just
+// finished is done (upkeep.js, Open next To do item). The lists are read from
+// storage as they are now, since finishing the item has just written the posted
+// list, its pilot flag and the diff. nextUpkeepItem (rescan.js) picks the
+// first take-down or price row the To do tab draws a button for, from the top
+// in the tab's order, passing over the car just finished. The request's fields
+// are the popup's, except that the name falls back to the To do row's name, not
+// the saved snapshot's: a car gone from the website is not in the snapshot. Null
+// when none is left, and when storage can't be read (the done banner then shows
+// alone).
+async function nextUpkeepRequest() {
+  const origin = up.origin;
+  try {
+    const k = siteKeys(origin);
+    const got = await chrome.storage.local.get([k.diff, k.posted, k.pilot]);
+    const posted = got[k.posted] || {};
+    const next = nextUpkeepItem({ diff: got[k.diff], posted, flags: got[k.pilot]?.flags, order: state.settings?.todoOrder }, up.vin);
+    if (!next) return null;
+    const { kind, item } = next;
+    const p = posted[item.vin] || {};
+    return {
+      origin,
+      vin: item.vin,
+      kind,
+      why: kind === 'takeDown' ? item.why || '' : '',
+      price: kind === 'price' ? Number(item.to) || null : null,
+      listingUrl: p.listingUrl || '',
+      name: p.name || item.name || item.vin,
+      listedPrice: p.price || null,
+      dealerTabId: state.dealerTabId,
+      windowId: panelWindowId,
+      at: Date.now(),
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
 const upkeepCtx = {
   render: () => { if (state.step === 'upkeep') render(); }, // a late poll never redraws another step's view
   map: () => state.map || FORM_MAP,
   priceNow: (req) => upkeepPriceNow(req),
+  nextItem: () => nextUpkeepRequest(),
   onClose: () => { state.step = 'idle'; render(); },
 };
 

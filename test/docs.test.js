@@ -37,6 +37,9 @@ import { scanInventory } from '../extension/adapters/inventoryJson.js';
 // A checkout with CRLF line ends (git's autocrlf on Windows) reads the same as
 // an LF one: every line-anchored pattern below is written for \n.
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+// the pilot dealer's name, its towns, its ZIP and doc fee, and a person's name, in any case: the pilot is a fixture, not a default
+// (test/anyDealer.test.js). The docs and HANDOFF's START HERE are held to it.
+const PILOT = /Waynesburg|Ron Lewis|Cranberry|Pleasant Hills|15370|\$\s?490\b|\bRoger\b|ronlewis/i;
 const DOCS = ['help.md', 'support.md', 'launch-checklist.md', 'next-platform.md'];
 const doc = (name) => read('../docs/' + name);
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -67,6 +70,7 @@ const LABELS = [
   "It's posted, record it",
   'Taken down',
   'Open & update price',
+  'Open next To do item', // upkeep.js: the done banner's button
   'Download CSV',
   'Numbers',
   'Clear the numbers',
@@ -98,13 +102,67 @@ test('the four launch-kit files exist and are not stubs', () => {
   }
 });
 
+// The code's own text: its comments left out, the whole-line ones and the one after code on a line, so a label
+// that only a comment names is no label the code draws. A // inside a quoted string on its line is kept, and a
+// backslash escapes the next character, so the slashes of a regex literal such as /^https?:\/\// are no comment.
+const commentFree = (line) => {
+  let quote = ''; // the quote the rest of the line is inside, '' outside a string
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    // an escape, in a string or a regex literal: the next character is skipped, so an escaped quote or slash is no quote or comment
+    if (c === '\\') i += 1;
+    else if (quote) {
+      if (c === quote) quote = '';
+    } else if (c === '"' || c === "'" || c === '`') quote = c;
+    else if (c === '/' && line[i + 1] === '/') return line.slice(0, i);
+  }
+  return line;
+};
+const codeText = (src) => src.split('\n').filter((line) => !/^\s*\/\//.test(line)).map(commentFree).join('\n');
+
 test('help.md names the popup and side panel controls as the code labels them', () => {
-  const ui = (read('../extension/popup.js') + read('../extension/sidepanel.js')).replace(/&amp;/g, '&');
+  // codeText (commentFree) drops a comment after code on a line, so a label only that comment names is no label; a //
+  // inside a quoted string is kept, and so is one after an escaped quote, which does not close the string
+  const trailing = "  button.textContent = 'Open the Marketplace form'; // Check fields are off meanwhile";
+  assert.equal(codeText(trailing).trim(), "button.textContent = 'Open the Marketplace form';", 'the comment after the code is dropped');
+  assert.equal(codeText(trailing).includes('Check fields'), false, 'a label that only a trailing comment names is no label the code draws');
+  const url = "  const url = 'https://example.test/marketplace';";
+  assert.equal(codeText(url), url, 'a // inside a quoted string is kept');
+  const escaped = "  const note = 'it\\'s the price // not a comment';";
+  assert.equal(codeText(escaped), escaped, 'an escaped quote does not close the string, so the // after it is inside the string and is kept');
+  const ui = ['../extension/popup.js', '../extension/sidepanel.js', '../extension/upkeep.js'].map((f) => codeText(read(f))).join('\n').replace(/&amp;/g, '&');
   const help = doc('help.md');
   for (const label of LABELS) {
-    assert.ok(ui.includes(label), `"${label}" is no longer a label in popup.js or sidepanel.js: update the help doc and this list together`);
+    assert.ok(ui.includes(label), `"${label}" is no longer a label in popup.js, sidepanel.js or upkeep.js: update the help doc and this list together`);
     assert.ok(help.includes(label), `docs/help.md does not name "${label}"`);
   }
+});
+
+// The address step's Back goes to the step the wizard shows before it, which
+// is Your account when accounts are set up (wizardSteps.js) and You when not.
+test('help.md says where Back goes on the address step: Your account when that step is shown, You when it is not', () => {
+  const before = (configured) => { const steps = wizardSteps(configured); return steps[steps.indexOf('address') - 1]; };
+  assert.equal(before(false), 'you', 'with no account server, the step before the address step is You');
+  assert.equal(before(true), 'account', 'with one, the step before it is Your account');
+  const step = doc('help.md').split('\n').find((l) => l.includes("**The store's address**"));
+  assert.ok(step, "docs/help.md describes the wizard's address step");
+  assert.ok(step.includes('**Back** goes to the step before this one: **Your account** when that step is shown, and **You** when it is not.'), 'docs/help.md says where Back goes on the address step');
+});
+
+// Round 13's wording of the next To do item and of the ticked stores in the
+// Settings warnings, pinned as text: the behaviour is pinned in the tests that
+// cover upkeep.js and the store-count rule (src/normalize.js tickedStores and
+// the warnings), in test/upkeep.test.js and test/settingNumbers.test.js.
+test('README and help.md state the next To do item and the ticked-store rule in this round\'s words', () => {
+  const readme = read('../README.md');
+  const help = doc('help.md');
+  assert.ok(readme.includes("After you finish an item you opened from To do, the panel offers **Open next To do item** when a To do item for another car has a button to open it (**Open listing** or **Open & update price**); it opens that item's listing, and you take the same steps there."), 'README.md: the next To do item');
+  assert.ok(help.includes('When you finish an item you opened from To do, and a To do item for another car has a button to open it (**Open listing** or **Open & update price**), the panel offers it: **Open next To do item** opens its listing, and you take the same steps there.'), 'docs/help.md: the next To do item');
+  assert.ok(readme.includes("A number that every ticked store's name holds is not flagged either, unless a car on the lot names no store, or the role or name reads as a price or a mileage."), 'README.md: the ticked stores in Settings');
+  assert.equal(help.split("A number that every ticked store's name holds is not flagged, unless a car on the lot names no store, or the role or name reads as a price or a mileage.").length - 1, 2, 'docs/help.md: the ticked stores in the You step and in Settings');
+  assert.ok(help.includes('unless you have ticked stores, every one of their names has the number, and no car on the lot names no store; a price or a mileage in the role or name is the You step\'s warning, which this step does not repeat'), 'docs/help.md: the ticked stores on the address step');
+  assert.ok(help.includes('A read held back as a likely website hiccup says how many cars it read this time and that the last scan\'s cars are kept, with their stores, as Settings keeps them.'), 'docs/help.md: the held-back read on the read step');
+  assert.ok(help.includes("(and again as you change the dealership's name, city or ZIP, or tick or untick a store)"), 'docs/help.md: Settings warns again as a store is ticked');
 });
 
 test('help.md names every state My listings can show a posted car in, as the code words it', () => {
@@ -260,7 +318,7 @@ test('PILOT.md says which take-downs raise no flag, which keep one open, and whi
   assert.deepEqual(done.flags.map((f) => [f.kind, f.how, f.hours]).sort(), [['price', 'manual', 4], ['takeDown', 'manual', 4]], 'a finished take-down no longer closes and times every open flag of the car');
   assert.deepEqual(resolveFlag(kept, vin, 'price', { at: at(12) }).flags.filter((f) => f.doneAt).map((f) => f.kind), ['price']);
   // where each closes them
-  assert.match(read('../extension/upkeep.js'), /resolveFlag\(p, up\.vin, price \? 'price' : null, \{ how \}\)/, 'upkeep no longer closes every flag of the car on a take-down: PILOT.md changes with it');
+  assert.match(read('../extension/upkeep.js'), /resolveFlag\(p, vin, price \? 'price' : null, \{ how \}\)/, 'upkeep no longer closes every flag of the car on a take-down: PILOT.md changes with it');
   const popup = read('../extension/popup.js');
   assert.match(popup, /case 'takenDown':[\s\S]{0,300}?resolveFlag\(p, vin, null, \{ how: 'manual' \}\)/);
   assert.match(popup, /case 'priceUpdated':[\s\S]{0,300}?resolveFlag\(p, vin, 'price', \{ how: 'manual' \}\)/);
@@ -332,7 +390,6 @@ test('help.md says Lot Current never clicks Publish and is not affiliated with M
 
 test('no docs/ file carries a pilot-dealer value or Meta-affiliation wording', () => {
   // the pilot dealer is a fixture, not a default (test/anyDealer.test.js)
-  const PILOT = /Waynesburg|Ron Lewis|Cranberry|Pleasant Hills|15370|\$\s?490\b|\bRoger\b|ronlewis/i;
   for (const name of DOCS) {
     const text = doc(name);
     const hit = text.match(PILOT);
@@ -838,6 +895,36 @@ test('HANDOFF.md 5.1 names every settings key and the profile rule, and 5.7 list
   assert.deepEqual(heading[1].split(',').map((s) => s.trim()), steps, 'HANDOFF.md 5.7 step list differs from src/wizardSteps.js wizardSteps(true)');
 });
 
+test('HANDOFF.md section 0 repeats each rule of section A word for word, so a session that reads section 0 first sees every rule (proof 30)', () => {
+  const handoff = read('../HANDOFF.md');
+  const zero = handoff.indexOf('### 0. Latest state');
+  const a = handoff.indexOf('### A. The rules that never change');
+  const b = handoff.indexOf('### B. Where things stand');
+  assert.ok(zero !== -1 && zero < a && a < b, 'HANDOFF.md START HERE has section 0, then section A, then section B');
+  const rules = handoff.slice(a, b).split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(2));
+  assert.ok(rules.length > 0, 'HANDOFF.md section A lists its rules as bullets');
+  const latest = handoff.slice(zero, a);
+  for (const rule of rules) assert.ok(latest.includes(rule), `section 0 does not repeat this rule of section A word for word: ${rule.slice(0, 80)}`);
+});
+
+test('HANDOFF.md START HERE names no pilot value in any case, so the first rules a session reads name the kind of value and not the value (proof 32, widened by proof 33)', () => {
+  const handoff = read('../HANDOFF.md');
+  const start = handoff.indexOf('## START HERE');
+  const end = handoff.indexOf('## 0. Where things stand in five lines');
+  assert.ok(start !== -1 && start < end, 'HANDOFF.md has START HERE before its section 0');
+  assert.doesNotMatch(handoff.slice(start, end), PILOT, 'START HERE names a pilot value; CLAUDE.md allows those only in test fixtures, worked examples marked as such, the pilot record and the product summary');
+});
+
+test('HANDOFF.md START HERE gives the unit-test count that README gives (proof 30)', () => {
+  const readme = read('../README.md').match(/^npm test\s+# (\d+) unit tests/m);
+  assert.ok(readme, 'README.md gives the unit-test count on its npm test line');
+  const handoff = read('../HANDOFF.md');
+  const startHere = handoff.slice(handoff.indexOf('## START HERE'), handoff.indexOf('## 0. Where things stand in five lines'));
+  const line = startHere.match(/^- `npm test`:.*?(\d+) pass on round 13/m);
+  assert.ok(line, 'HANDOFF.md START HERE gives the npm test count for round 13');
+  assert.equal(Number(line[1]), Number(readme[1]), 'HANDOFF.md START HERE and README.md give different unit-test counts');
+});
+
 // Round J's photo permission: Chrome keeps a grant, and the side panel keeps a
 // refusal only in memory, so a "no" is asked again once the panel reopens.
 // The CHANGELOG entry sits under "## Unreleased" until a release renames that
@@ -1222,7 +1309,7 @@ test('every text that lists when the extension syncs counts the scans, take-down
   assert.match(popup, /resolveFlag\(p, vin, null, \{ how: 'manual' \}\)\)\)\) break;\n[^\n]*\n\s*syncInBackground\(\);/, 'Taken down no longer asks for a sync: these texts can say it waits for the next one');
   assert.match(popup, /resolveFlag\(p, vin, 'price', \{ how: 'manual' \}\)\)\)\) break;\n[^\n]*\n\s*syncInBackground\(\);/, 'Updated no longer asks for a sync');
   assert.match(popup, /recordFlags\(state\.origin, (?:r|state)\.diff, (?:r|state)\.diff\.takenAt\)[^\n]*\n\s*syncInBackground\(\);/, 'the popup\'s Scan no longer asks for a sync');
-  assert.match(read('../extension/upkeep.js'), /type: 'syncNow', origin: up\.origin/, 'the side panel\'s take-downs and price updates no longer ask for a sync');
+  assert.match(read('../extension/upkeep.js'), /type: 'syncNow', origin \}/, 'the side panel\'s take-downs and price updates no longer ask for a sync');
   assert.match(popup, /Lot Current also syncs after every rescan and after each post, take-down or price update you record\./, 'Settings says when it syncs');
   const lineWith = (rel, marker) => {
     const line = read(rel).split('\n').find((l) => l.includes(marker));
