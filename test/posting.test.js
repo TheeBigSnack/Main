@@ -881,6 +881,9 @@ test('listing upkeep only reads the listing page and fills the Price box; the pe
   // a removed take-down listing only selects the note (the person presses I took it down): it never reaches finish
   assert.match(src, /const removed = !onTarget && up\.kind === 'takeDown' && removedOwnListing\(seen, id\);/);
   assert.match(src, /const note = onTarget \? '' : removed \? REMOVED_NOTE : offTargetNote/);
+  // the note says what the page shows and asks the person to decide: it does not state that the listing is gone
+  assert.match(src, /const REMOVED_NOTE = "This page says the listing isn't available\. [^"]*click I took it down; if it is still listed, reload the page\.";/);
+  assert.doesNotMatch(src, /no longer shown on Marketplace/);
   assert.match(src, /const namesakes = id \? 0 : await namesakesNow\(\);/, 'other posted cars of this name are counted whenever no id is known');
   assert.doesNotMatch(src, /matchesId \|\| seen\.matchesName/, 'a name alone never stands in for a known listing id');
   assert.match(src, /if \(!onTarget\) return;/);
