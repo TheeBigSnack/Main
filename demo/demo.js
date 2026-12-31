@@ -56,6 +56,11 @@ const SAMPLES = {
     describeDay2: (s) => standard.describeDay2(s),
   },
 };
+// A website that is none of the samples: the desktop app (desktop/ui/live.js)
+// passes one to window.__lotSyncSandbox.use(). It has `remote`, the way to
+// reach it: { run(source, args), fetch(url, init), saved, changed() }. The test
+// drive never makes one.
+const originOf = (s) => (s.remote ? s.origin : ORIGIN);
 const sampleId = (s) => Object.keys(SAMPLES).find((id) => SAMPLES[id] === s);
 let sample = SAMPLES[new URLSearchParams(location.search).get('site')] || SAMPLES.service;
 
@@ -75,18 +80,18 @@ const tabInfo = (t) => ({
   url: currentUrl(t), title: t.title, status: t.status, incognito: false, pinned: false, groupId: -1,
 });
 
-function createTab({ url, active = true }) {
+function createTab({ url, active = true, remote = null }) {
   const id = ++browser.seq;
   const iframe = document.createElement('iframe');
   iframe.className = 'tab';
   iframe.inert = true; // until it is the active tab
   iframe.dataset.tabId = String(id);
   iframe.title = `Tab ${id}`;
-  const tab = { id, iframe, url: String(url || 'about:blank'), status: 'loading', title: '', closed: false };
+  const tab = { id, iframe, url: String(url || 'about:blank'), status: 'loading', title: '', closed: false, remote };
   browser.tabs.push(tab);
   iframe.addEventListener('load', () => onTabLoad(tab));
   $('page').insertBefore(iframe, $('popupHost'));
-  iframe.src = tab.url;
+  iframe.src = remote ? 'about:blank' : tab.url; // a remote website's page lives outside this one
   hub.emit('tabs.onCreated', [tabInfo(tab)]);
   hub.emit('tabs.onUpdated', [id, { status: 'loading', url: tab.url }, tabInfo(tab)]);
   if (active) activateTab(id);
@@ -99,7 +104,8 @@ function onTabLoad(tab) {
   const win = tab.iframe.contentWindow;
   tab.status = 'complete';
   tab.url = currentUrl(tab);
-  try { tab.title = win.document.title || tab.url; } catch (e) { tab.title = tab.url; }
+  if (tab.remote) tab.title = sample.label;
+  else try { tab.title = win.document.title || tab.url; } catch (e) { tab.title = tab.url; }
   try {
     // the page is leaving (a link, a form, location.href): the tab is loading again
     win.addEventListener('pagehide', () => {
@@ -159,6 +165,7 @@ const tabsApi = {
     return tabInfo(t);
   },
   remove: (id) => { if (!findTab(id)) throw new Error(`No tab with id: ${id}.`); closeTab(id); },
+  runnerOf: (id) => { const t = findTab(id); return t && t.remote ? t.remote.run : null; },
   windowOf: (id) => { const t = findTab(id); return t ? t.iframe.contentWindow : null; },
 };
 
@@ -192,9 +199,11 @@ const hub = Shim.createHub({
   extensionBase: EXT_BASE,
   tabs: tabsApi,
   badge: drawBadge,
-  notify: toast,
+  notify: (id, opts) => { toast(id, opts); if (sample.remote) sample.remote.notify(opts || {}); },
   sidePanel: () => flashPanel(),
+  changed: () => { if (sample.remote && !loading) sample.remote.changed(); },
 });
+let loading = false; // while reset() empties and refills storage, nothing is saved
 // The service-worker frame's stand-ins for the sample websites' servers
 // (the background rescan): Example Motors' inventory search endpoint, and
 // Example Auto Outlet's pages while that sample is the one in use.
@@ -271,6 +280,13 @@ $('day2').addEventListener('click', () => setScenario(scenario === 'day1' ? day2
 
 function seed() {
   hub.resetStorage();
+  if (sample.remote) {
+    const { storage, session } = sample.remote.saved;
+    for (const area of ['local', 'sync']) hub.storageSet(area, (storage && storage[area]) || {});
+    hub.storageSet('local', { devOverrides: marketOverrides() });
+    try { for (const [key, value] of Object.entries(session || {})) sessionStorage.setItem(key, value); } catch (e) { /* no sessionStorage */ }
+    return;
+  }
   const now = new Date().toISOString();
   hub.storageSet('local', {
     [`settings:${ORIGIN}`]: {
@@ -287,16 +303,20 @@ function seed() {
       legal: { version: LEGAL.version, acceptedAt: now },
     },
     [`wizardDone:${ORIGIN}`]: { skipped: true, at: now, sandbox: true },
-    // Points the side panel at the sandbox's Marketplace pages instead of the real ones (formMap.js DEV_OVERRIDE_KEYS: addresses and timings only).
-    devOverrides: {
-      createUrl: MARKET_BASE + 'create.html',
-      listingUrlPattern: '^' + escapeRe(MARKET_BASE + 'item.html?id=') + '(\\d+)',
-      afterPublishPatterns: ['^' + escapeRe(MARKET_BASE + 'selling.html')],
-      yourListingsUrl: MARKET_BASE + 'selling.html',
-      settleMs: 300,
-      recheckMs: 800,
-    },
+    devOverrides: marketOverrides(),
   });
+}
+
+// Points the side panel at the sandbox's Marketplace pages instead of the real ones (formMap.js DEV_OVERRIDE_KEYS: addresses and timings only).
+function marketOverrides() {
+  return {
+    createUrl: MARKET_BASE + 'create.html',
+    listingUrlPattern: '^' + escapeRe(MARKET_BASE + 'item.html?id=') + '(\\d+)',
+    afterPublishPatterns: ['^' + escapeRe(MARKET_BASE + 'selling.html')],
+    yourListingsUrl: MARKET_BASE + 'selling.html',
+    settleMs: 300,
+    recheckMs: 800,
+  };
 }
 
 // ---------- mounting the extension's pages ----------
@@ -304,11 +324,49 @@ function seed() {
 // The real HTML, fetched and written into the iframe with the shim ahead of
 // the page's own module script and a <base> so its relative paths resolve to
 // the extension folder. The extension's files themselves are not changed.
+// For a remote website: a request to an address outside this page is made by
+// the desktop app, and only to a server Lot Current has been allowed to read,
+// as Chrome does for the extension's own requests.
+const REMOTE_FETCH = `<script>(function () {
+    var real = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : (input && (input.url || input.href)) || '';
+      try { url = new URL(url, document.baseURI).href; } catch (e) { return real(input, init); }
+      if (new URL(url).origin === window.parent.location.origin || !/^https?:/.test(url)) return real(input, init);
+      if (window.parent.LotSyncShim.isAccountServer(url)) return real(input, init); // answered by the shim
+      var signal = init && init.signal;
+      var gaveUp = new Promise(function (ok, fail) {
+        if (!signal) return;
+        var stop = function () { fail(new DOMException('The request was aborted.', 'AbortError')); };
+        if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+      });
+      var asked = window.parent.__lotSyncHub.remoteFetch(url, {
+        method: String((init && init.method) || 'GET').toUpperCase(),
+        headers: Object.fromEntries(new Headers((init && init.headers) || {})),
+        body: init && typeof init.body === 'string' ? init.body : null,
+        credentials: (init && init.credentials) || 'same-origin'
+      }).then(function (a) {
+        if (!a || !a.ok) throw new TypeError((a && a.error) || 'Failed to fetch');
+        var empty = a.status === 204 || a.status === 205 || a.status === 304;
+        var res = new Response(empty ? null : a.body, { status: a.status, headers: a.headers });
+        Object.defineProperty(res, 'url', { value: a.url || url });
+        Object.defineProperty(res, 'redirected', { value: Boolean(a.url && a.url !== url) });
+        return res;
+      });
+      return Promise.race([asked, gaveUp]);
+    };
+  })();</script>`;
+hub.remoteFetch = (url, init) => {
+  if (!sample.remote) return Promise.resolve({ ok: false, error: 'The sandbox reaches no other website.' });
+  if (!hub.permissionsContain({ origins: [new URL(url).origin + '/' + '*'] })) return Promise.resolve({ ok: false, error: `Lot Current has not been allowed to read ${new URL(url).host}.` });
+  return sample.remote.fetch(url, init);
+};
+
 async function mountPage(iframe, file) {
   const res = await fetch(EXT_BASE + file, { cache: 'no-store' });
   if (!res.ok) throw new Error(`Could not load ${file}: HTTP ${res.status}`);
   const html = await res.text();
-  const head = `<base href="${EXT_BASE}"><script src="${DEMO_BASE}chrome-shim.js"></script>`;
+  const head = `<base href="${EXT_BASE}"><script src="${DEMO_BASE}chrome-shim.js"></script>${sample.remote ? REMOTE_FETCH : ''}`;
   const doc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + head) : head + html;
   await new Promise((resolve) => { iframe.addEventListener('load', resolve, { once: true }); iframe.srcdoc = doc; });
 }
@@ -345,7 +403,7 @@ async function mountWorker(iframe) {
       return real(input, init);
     };
   })();</script>`;
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><base href="${EXT_BASE}"><script src="${DEMO_BASE}chrome-shim.js"></script>${intercept}<title>Lot Current service worker (sandbox)</title></head><body><script type="module" src="background.js"></script></body></html>`;
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><base href="${EXT_BASE}"><script src="${DEMO_BASE}chrome-shim.js"></script>${sample.remote ? REMOTE_FETCH : intercept}<title>Lot Current service worker (sandbox)</title></head><body><script type="module" src="background.js"></script></body></html>`;
   await new Promise((resolve) => { iframe.addEventListener('load', resolve, { once: true }); iframe.srcdoc = doc; });
   hub.emit('runtime.onInstalled', [{ reason: 'install' }]);
 }
@@ -385,7 +443,7 @@ $('rescanNow').addEventListener('click', async () => {
   el.textContent = 'Asking the service worker to rescan the website in the background…';
   $('rescanNow').disabled = true;
   try {
-    const r = await hub.sendMessage(null, { type: 'rescanNow', origin: ORIGIN, reason: 'alarm' });
+    const r = await hub.sendMessage(null, { type: 'rescanNow', origin: originOf(sample), reason: 'alarm' });
     el.textContent = r && r.ok
       ? `Background rescan done: ${r.cars} used cars read, ${r.count} to-do item${r.count === 1 ? '' : 's'} on your listings (the badge on the icon shows it).${r.warnings && r.warnings.length ? ' ' + r.warnings.join(' ') : ''}`
       : `Background rescan did not run: ${(r && r.error) || 'no answer'}`;
@@ -414,6 +472,14 @@ async function switchSite(id) {
   note.hidden = false;
 }
 
+// The desktop app's way in: show a website of its own making, or one of the samples again.
+window.__lotSyncSandbox = {
+  use: async (next) => {
+    sample = typeof next === 'string' ? SAMPLES[next] : next;
+    await reset();
+  },
+};
+
 $('siteChoice').value = sampleId(sample);
 $('siteChoice').addEventListener('change', (ev) => {
   switchSite(ev.target.value).catch((e) => { console.error(e); alert('Switching failed: ' + (e && e.message)); });
@@ -423,7 +489,9 @@ $('siteChoice').addEventListener('change', (ev) => {
 
 async function reset() {
   document.body.dataset.ready = '';
+  loading = true;
   hub.detachAll();
+  hub.alarms.clear();
   for (const t of browser.tabs) { t.closed = true; t.iframe.remove(); }
   browser.tabs = [];
   browser.seq = 0;
@@ -433,10 +501,11 @@ async function reset() {
   renderScenario();
   $('rescanStatus').hidden = true;
   $('siteNote').hidden = true;
-  $('siteChoice').value = sampleId(sample);
+  if (!sample.remote) $('siteChoice').value = sampleId(sample);
   hub.setBadge({ text: '' });
   seed();
-  createTab({ url: sample.url, active: true });
+  loading = false;
+  createTab({ url: sample.url, active: true, remote: sample.remote || null });
   await mountWorker($('workerFrame'));
   await Promise.all([mountPage($('popupFrame'), 'popup.html'), mountPage($('panelFrame'), 'sidepanel.html')]);
   $('pinPopup').checked = false;

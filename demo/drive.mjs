@@ -134,6 +134,10 @@ const text = (loc) => loc.textContent();
 
 try {
   await page.goto(url);
+  if (inApp) { // the app opens on the Website screen; this walk is the practice dealership's
+    await page.waitForSelector('body[data-wired]');
+    await page.click('#usePractice');
+  }
   await waitReady();
   assert.match(await text(page.locator('#banner')), /Sandbox with sample data\. Nothing here is Facebook or a real dealership\./);
   assert.match(await text(page.locator('#url')), /\/demo\/site\/index\.html$/);
@@ -382,7 +386,7 @@ try {
     await page.click('[data-go="settings"]');
     await popup.locator('.settings').first().waitFor();
     await shot(page, 'drive-13b-settings.png');
-    assert.doesNotMatch(await text(popup.locator('.panel')), /every 3 hours/, 'the practice version runs no timer, so it promises none');
+    assert.match(await text(popup.locator('.panel')), /practice dealership is rescanned only from Practice controls/, 'Settings says the practice dealership has no timer');
   }
 
   // ---- 11. Reset: everything back to the start ----

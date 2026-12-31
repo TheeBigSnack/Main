@@ -178,6 +178,8 @@ const KEPT = [
     why: 'environment variables set on machines, in CI and in the docs that tell the owner how to set them' },
   { re: /\bLOT_SYNC_[A-Z0-9_]+/, files: /^(demo|test)\/.+\.(js|mjs|html)$/,
     why: "the sample websites' window globals, read by the sandbox and the tests" },
+  { re: /\b_*lotSync(Hub|Sandbox)\b|\bLotSyncShim\b|\bLOTSYNC_CHROME\b|'lot-sync-rescan'/, files: /^desktop\/(ui|scripts)\/.+\.m?js$/,
+    why: "the test drive's own globals, storage keys and alarm (demo/), which the application page and its walks read" },
   { re: /\blotSyncButton\b/, files: ['desktop/ui/app.html', 'desktop/ui/app.js'],
     why: "the element id demo/demo.js looks up; the application page has to carry the test drive's ids" },
   { re: /\b_*lotSync[A-Za-z0-9]*/, files: /^((demo|scripts|test)\/.+\.(js|mjs|html)|extension\/src\/readyList\.js)$/,

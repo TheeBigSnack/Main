@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -85,6 +85,8 @@ test('a bundle copies the sandbox and the extension side by side, without drive.
       'demo/app.html',
       'demo/app.css',
       'demo/app.js',
+      'demo/live.js',
+      'demo/ignition.js',
       'demo/serve.mjs',
       'demo/chrome-shim.js',
       'demo/site/index.html',
@@ -129,11 +131,12 @@ test('the desktop package pins Electron, names its entry and builds only the bun
   assert.equal(builder.win.signExecutable, false, 'not signed: a certificate is a paid service the owner has to approve');
   assert.deepEqual(pngSize(readFileSync(join(DESKTOP, 'icon.png'))), { width: 256, height: 256 });
   assert.ok(builder.files.includes('build/app/**/*'));
+  assert.ok(builder.files.includes('preload.cjs'));
   assert.ok(!builder.files.some((f) => /\.env|backend|supabase|legal/.test(f)), 'the build ships no backend or legal folder');
 });
 
 test('the shell and its scripts parse as Node code', () => {
-  for (const file of ['main.cjs', 'lib/guard.cjs', 'scripts/bundle.mjs', 'scripts/launch.mjs', 'scripts/check.mjs', 'scripts/check-page.mjs', 'scripts/check-exe.mjs', 'scripts/wording.mjs', 'lib/windowSize.cjs']) {
+  for (const file of ['main.cjs', 'lib/guard.cjs', 'scripts/bundle.mjs', 'scripts/launch.mjs', 'scripts/check.mjs', 'scripts/check-page.mjs', 'scripts/check-exe.mjs', 'scripts/wording.mjs', 'scripts/live-walk.mjs', 'scripts/read-site.mjs', 'lib/windowSize.cjs', 'lib/store.cjs', 'lib/website.cjs', 'preload.cjs']) {
     execFileSync(process.execPath, ['--check', resolve(DESKTOP, file)], { stdio: 'pipe' });
   }
 });
@@ -159,10 +162,81 @@ test('app.js clicks nothing on a listing: no Publish, Update, Delete or Mark as 
   assert.doesNotMatch(code, /publish|#update|mark ?-?sold|delete['"\])]|\.submit\(|requestSubmit|dispatchEvent/i);
   // every click it makes is on its own tab strip or on the inventory frame's own Settings button and tabs
   assert.deepEqual([...code.matchAll(/^.*\.click\(\).*$/gm)].map((m) => m[0].trim()), [
+    "if (screen === 'ready') { $('menuViews').querySelector('[data-go=\"ready\"]').click(); return; }",
     'tab.click();',
     "if (view !== 'settings') doc.getElementById('settingsBtn').click(); // the button toggles",
     "doc.querySelector(`button[data-view=\"${go === 'ready' && !scanned() ? 'todo' : go}\"]`)?.click();",
   ]);
+});
+
+test('live.js and ignition.js click only the inventory\'s Scan button', () => {
+  for (const file of ['live.js', 'ignition.js']) {
+    const code = ui(file).replace(/^\s*\/\/.*$/gm, '');
+    assert.doesNotMatch(code, /#publish|#update|markSold|\.submit\(|requestSubmit|dispatchEvent/i, file);
+    assert.deepEqual([...code.matchAll(/^.*\.click\(.*$/gm)].map((m) => m[0].trim()), file === 'live.js' ? ['button.click();'] : []);
+  }
+  assert.match(ui('live.js'), /const button = doc\.getElementById\('scan'\);/);
+});
+
+test('a link is read as an https dealership address, and refused with a reason otherwise', () => {
+  assert.deepEqual(guard.readLink('www.example.com/used-vehicles/'), { ok: true, url: 'https://www.example.com/used-vehicles/' });
+  assert.deepEqual(guard.readLink('  http://www.example.com/used/#top '), { ok: true, url: 'https://www.example.com/used/' });
+  assert.equal(guard.readLink('https://me:secret@www.example.com/').url, 'https://www.example.com/');
+  for (const [text, why] of [['', /Paste the link/], ['used cars near me', /website link/], ['ftp://example.com/', /website link/], ['javascript:alert(1)', /website link|dealership website/], ['https://m.facebook.com/marketplace', /Facebook link/], ['localhost:3000', /dealership website/], ['https://10.0.0.5/', /dealership website/], ['https://printer/', /dealership website/]]) {
+    const r = guard.readLink(text);
+    assert.equal(r.ok, false, text);
+    assert.match(r.error, why, text);
+  }
+});
+
+test('the website\'s session reaches the internet over https, never Meta and never this computer or its network', () => {
+  for (const url of ['https://www.example.com/used-vehicles/', 'https://images.example.net/a.jpg', 'wss://chat.example.com/', 'data:image/png;base64,AAAA']) assert.equal(guard.isAllowedWebsiteRequest(url), true, url);
+  for (const url of ['https://www.facebook.com/tr?id=1', 'https://connect.facebook.net/en_US/fbevents.js', 'https://scontent.xx.fbcdn.net/a.jpg', 'https://www.instagram.com/', 'https://facebook.com./', 'http://www.example.com/', 'http://127.0.0.1:5432/', 'https://localhost/', 'https://192.168.1.1/', 'https://172.20.0.1/', 'https://169.254.169.254/latest/', 'https://[::1]/', 'https://nas.local/', 'file:///c:/x', 'chrome://settings', 'garbage']) assert.equal(guard.isAllowedWebsiteRequest(url), false, url);
+  assert.equal(guard.isAllowedWebsiteRequest('http://127.0.0.1:5432/', { testSite: true }), true);
+  assert.equal(guard.isAllowedWebsiteRequest('https://www.facebook.com/', { testSite: true }), false);
+  assert.equal(guard.isMetaHost('notfacebook.com'), false);
+  // the window itself shows that website's photos and nothing else of it
+  assert.equal(guard.isAllowedPhoto('https://images.example.net/a.jpg', 'image'), true);
+  assert.equal(guard.isAllowedPhoto('https://images.example.net/a.js', 'script'), false);
+  assert.equal(guard.isAllowedPhoto('https://scontent.fbcdn.net/a.jpg', 'image'), false);
+});
+
+test('only the bundled readers run on the website, word for word', async () => {
+  const { isReader, readerSources } = require(join(DESKTOP, 'lib', 'website.cjs'));
+  const { ADAPTERS } = await import('../extension/adapters/index.js');
+  const { probeSiteInPage } = await import('../extension/src/scan.js');
+  const sources = readerSources(ROOT);
+  for (const fn of [probeSiteInPage, ...ADAPTERS.flatMap((a) => [a.probeInPage, a.searchInPage])]) assert.equal(isReader(fn.toString(), sources), true, fn.name);
+  assert.equal(isReader('function probeInPage() { document.querySelector("a").click(); }', sources), false);
+  assert.equal(isReader(probeSiteInPage.toString() + ';alert(1)', sources), false);
+  assert.equal(isReader('', sources), false);
+  const { withDefaults } = await import('../extension/src/settings.js');
+  assert.equal(isReader(withDefaults.toString(), sources), false);
+});
+
+test('what the app remembers: written whole, read back, cleared, and an unreadable file is no file', () => {
+  const { createStore } = require(join(DESKTOP, 'lib', 'store.cjs'));
+  const dir = mkdtempSync(join(tmpdir(), 'lot-current-store-'));
+  try {
+    const store = createStore(join(dir, 'new'));
+    assert.equal(store.read(), null);
+    store.write({ url: 'https://www.example.com/', storage: { local: { a: 1 } } });
+    assert.deepEqual(store.read(), { url: 'https://www.example.com/', storage: { local: { a: 1 } } });
+    assert.equal(existsSync(store.file + '.new'), false);
+    writeFileSync(store.file, '{"url": "https://www.exa');
+    assert.equal(store.read(), null);
+    store.clear();
+    assert.equal(existsSync(store.file), false);
+    store.clear();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the app keeps the real user agent and never waits to look human', () => {
+  for (const file of ['main.cjs', 'preload.cjs', 'lib/website.cjs', 'lib/guard.cjs']) {
+    assert.doesNotMatch(readFileSync(join(DESKTOP, file), 'utf8'), /setUserAgent|userAgent\s*[:=]|setProxy|Math\.random|webdriver/i, file);
+  }
 });
 
 test('every wording replacement is found in its file, and a phrase that is gone fails the bundle', () => {

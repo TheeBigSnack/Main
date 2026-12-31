@@ -1,5 +1,5 @@
 // Opens the packaged .exe the way a person does and runs the whole practice
-// walk in its window. Windows only; build it first (npm run dist:win).
+// walk in its window, then the Website screen's (live-walk.mjs). Windows only; build it first (npm run dist:win).
 //
 //   node desktop/scripts/check-exe.mjs
 
@@ -31,6 +31,9 @@ try {
   // the portable file starts the app as a child of its own; end both
   if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(app.pid), '/T', '/F'], { stdio: 'ignore' });
   else app.kill();
+}
+if (status === 0) {
+  status = spawnSync(process.execPath, [join(DESKTOP_DIR, 'scripts', 'live-walk.mjs')], { cwd: REPO_DIR, stdio: 'inherit', env: { ...process.env, LOT_CURRENT_EXE: join(dist, exe) } }).status ?? 1;
 }
 console.log(status === 0 ? 'The packaged app passed.' : 'The packaged app failed the walk.');
 process.exit(status);

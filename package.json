@@ -24,6 +24,7 @@
     "stripe-setup": "node scripts/stripe-setup.mjs",
     "test:demo": "node demo/drive.mjs",
     "test:app": "node desktop/scripts/check-page.mjs",
+    "test:live": "node desktop/scripts/live-walk.mjs",
     "test:desktop": "node desktop/scripts/check.mjs",
     "test:a11y": "node scripts/a11y.mjs",
     "test:site": "node scripts/site-check.mjs",

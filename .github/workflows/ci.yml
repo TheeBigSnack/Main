@@ -97,6 +97,11 @@ jobs:
       - run: node node_modules/electron/install.js
         working-directory: desktop
       - run: npm run test:desktop
+      # One visit to the pilot dealership's website, only when a commit asks for it with [read-site]; the address is CLAUDE.md's
+      - if: contains(github.event.head_commit.message, '[read-site]')
+        continue-on-error: true
+        shell: bash
+        run: node desktop/scripts/read-site.mjs "$(grep -oE 'https://[^ ]+/used-vehicles/' CLAUDE.md | head -1)"
       - run: npm run dist:win
         working-directory: desktop
       - run: node desktop/scripts/check-exe.mjs

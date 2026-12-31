@@ -6,6 +6,8 @@
 // inventory frame; the counts and the marked tab are read back from there. It
 // never reaches into the listing form: a person clicks everything on it.
 
+import { createLive } from './live.js';
+
 const $ = (id) => document.getElementById(id);
 const inventory = $('popupFrame');
 
@@ -35,24 +37,30 @@ let observer = null;
 
 const tabs = () => [...document.querySelectorAll('#tabstrip [data-tab]')];
 const frameOf = (tab) => document.querySelector(`iframe[data-tab-id="${tab.dataset.tab}"]`);
+// The dealership's website, not a listing page: the practice one, or the first tab, which stands for the connected one.
 function isPractice(tab) {
+  if (tab.dataset.tab === '1') return true;
   try { return /\/site(-standard)?\//.test(frameOf(tab).contentWindow.location.pathname); } catch (e) { return false; }
 }
 const activeTab = () => tabs().find((t) => t.classList.contains('active'));
 
 function show(screen) {
+  if (screen === 'ready') { $('menuViews').querySelector('[data-go="ready"]').click(); return; }
   document.body.dataset.screen = screen;
   draw();
 }
+const live = createLive({ show });
 
 function draw() {
   const onPage = document.body.dataset.screen === 'page';
+  const onEngine = document.body.dataset.screen === 'engine';
   const active = activeTab();
   const website = Boolean(active && isPractice(active));
-  const heading = onPage ? (website ? 'Practice website' : 'Practice listing form') : TITLES[view];
+  const heading = onEngine ? 'Website' : onPage ? (website ? 'Practice website' : 'Practice listing form') : TITLES[view];
   $('screenTitle').textContent = heading;
-  $('screenSub').textContent = onPage && !website ? 'Check it, then click the button yourself.' : siteName();
-  for (const b of document.querySelectorAll('[data-go]')) mark(b, !onPage && b.dataset.go === menuItemFor(view));
+  $('screenSub').textContent = onEngine ? (live.connected ? siteName() : 'The one your cars come from.') : onPage && !website ? 'Check it, then click the button yourself.' : siteName();
+  for (const b of document.querySelectorAll('[data-go]')) mark(b, !onPage && !onEngine && b.dataset.go === menuItemFor(view));
+  mark($('goEngine'), onEngine);
   mark($('goWebsite'), onPage && website);
   mark($('goListing'), onPage && !website);
   $('goListing').disabled = !tabs().some((t) => !isPractice(t));
@@ -66,6 +74,7 @@ function mark(button, on) {
 // The name the scan read from the website; before a scan the frame only has the server's address, which means nothing to a person.
 function siteName() {
   const name = inventory.contentDocument?.getElementById('site')?.textContent || '';
+  if (live.connected) return live.name;
   const known = /[a-z]/i.test(name) && !/^https?:|^localhost\b|^Open your/.test(name);
   return known ? name : $('siteChoice').selectedOptions[0].textContent.replace(/ \(.*/, '');
 }
@@ -77,6 +86,7 @@ function openTab(wanted) {
   show('page');
 }
 
+$('goEngine').addEventListener('click', () => { live.draw(); show('engine'); });
 $('goWebsite').addEventListener('click', () => openTab(isPractice));
 $('goListing').addEventListener('click', () => openTab((t) => !isPractice(t)));
 $('lotSyncButton').addEventListener('click', () => show('inventory'));
@@ -90,7 +100,7 @@ new MutationObserver(() => {
     shownTab = id;
     active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (Number(id) > 1) document.body.dataset.screen = 'page';
-    else if (tabs().length === 1) document.body.dataset.screen = 'inventory';
+    else if (tabs().length === 1 && document.body.dataset.screen === 'page') document.body.dataset.screen = 'inventory';
   }
   draw();
 }).observe($('tabstrip'), { childList: true });
@@ -132,11 +142,18 @@ function openLinks(frame) {
     if (!link) return;
     ev.preventDefault();
     const local = new URL(link.href).origin === location.origin;
-    $('linkNote').hidden = local;
-    if (local) {
+    $('linkNote').hidden = true;
+    if (!local && live.connected) {
+      // a car's page opens in the person's own browser; the app opens no other website
+      live.openLink(link.href).then((opened) => {
+        $('linkNote').hidden = opened;
+        $('linkNote').textContent = "That page is not on your dealership's website, so it was not opened.";
+      });
+    } else if (local) {
       frame.contentWindow.chrome.tabs.create({ url: link.href });
       show('page');
     } else {
+      $('linkNote').hidden = false;
       $('linkNote').textContent = 'That page is on the internet. This practice version works offline, so it was not opened.';
     }
   });
@@ -156,7 +173,7 @@ function wire() {
   openLinks($('panelFrame'));
   $('linkNote').hidden = true;
   document.body.dataset.wired = 'true';
-  document.body.dataset.screen = 'inventory';
+  if (document.body.dataset.screen === 'page') document.body.dataset.screen = 'inventory';
   readFrame();
 }
 
@@ -165,6 +182,11 @@ function onReady() {
   if (document.body.dataset.ready) wire();
   else delete document.body.dataset.wired;
 }
+const wired = new Promise((ok) => {
+  const seen = new MutationObserver(() => { if (document.body.dataset.wired) { seen.disconnect(); ok(); } });
+  seen.observe(document.body, { attributes: true, attributeFilter: ['data-wired'] });
+});
+wired.then(() => live.resume()).catch((e) => console.error(e));
 new MutationObserver(onReady).observe(document.body, { attributes: true, attributeFilter: ['data-ready'] });
 onReady();
 

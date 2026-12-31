@@ -104,6 +104,7 @@
    *   badge        ({ text, color }) => void, drawn on the toolbar icon
    *   notify       (id, options) => void, a desktop notification
    *   sidePanel    (action, options) => void
+   *   changed      () => void, optional: something in storage changed (the desktop app saves it)
    *   extensionBase the URL the extension's files are served from (for chrome.runtime.getURL)
    */
   function createHub(options = {}) {
@@ -142,6 +143,7 @@
 
     function fireChanges(area, changes) {
       if (!Object.keys(changes).length) return;
+      if (typeof options.changed === 'function') options.changed();
       hub.emit('storage.onChanged', [changes, area]);
       hub.emit(`storage.${area}.onChanged`, [changes]);
     }
@@ -228,6 +230,17 @@
             if (!pending) finish(undefined);
           });
         });
+      },
+      // Delivers every alarm whose time has come and sets a repeating one again.
+      // Nothing in the test drive calls it, so its alarms never fire; the
+      // desktop app does, while it reads a real website.
+      fireDueAlarms(now = Date.now()) {
+        for (const [name, a] of [...alarms]) {
+          if (!(a.scheduledTime <= now)) continue;
+          if (a.periodInMinutes) alarms.set(name, { ...a, scheduledTime: now + a.periodInMinutes * 60000 });
+          else alarms.delete(name);
+          hub.emit('alarms.onAlarm', [{ ...a }]);
+        }
       },
       setBadge(patch) {
         Object.assign(badge, patch);
@@ -360,6 +373,12 @@
           const tabId = inj.target && inj.target.tabId;
           if (Array.isArray(inj.files) && inj.files.length) throw new Error('The sandbox runs functions only, not files.');
           if (typeof inj.func !== 'function') throw new Error('executeScript needs a func.');
+          // a tab the desktop app keeps outside this page (a real website): it runs the function there
+          const elsewhere = typeof tabs().runnerOf === 'function' ? tabs().runnerOf(tabId) : null;
+          if (elsewhere) {
+            const answer = await elsewhere(inj.func.toString(), (inj.args || []).map(jsonClone));
+            return [{ frameId: 0, documentId: 'website', result: answer === undefined ? undefined : clone(answer) }];
+          }
           const pageWindow = tabs().windowOf(tabId);
           if (!pageWindow) throw noTab(tabId);
           const fn = new pageWindow.Function('return (' + inj.func.toString() + ')')();

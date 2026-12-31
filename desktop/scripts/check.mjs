@@ -69,7 +69,26 @@ try {
   // The window's own address still answers: the sandbox is served by the app.
   const own = await page.evaluate(() => fetch('../extension/manifest.json', { cache: 'no-store' }).then((r) => r.status));
   assert.equal(own, 200, 'the app serves its own files');
+  // What the page can ask of the app is refused where it must be: a function that is no reader, Facebook, and a link with no website open.
+  const asked = await page.evaluate(async () => {
+    const d = window.lotCurrentDesktop;
+    const tries = {
+      code: await d.run('function probeInPage() { document.title = "x"; }', []).then(() => 'ran', () => 'refused'),
+      facebook: (await d.fetch('https://www.facebook.com/', {})).ok ? 'reached' : 'refused',
+      network: (await d.fetch('http://192.168.0.1/', {})).ok ? 'reached' : 'refused',
+      link: (await d.openLink('https://www.example.com/')) ? 'opened' : 'refused',
+      inFrame: document.getElementById('panelFrame').contentWindow.lotCurrentDesktop ? 'there' : 'refused',
+    };
+    return tries;
+  });
+  assert.deepEqual(asked, { code: 'refused', facebook: 'refused', network: 'refused', link: 'refused', inFrame: 'refused' });
   console.log('Desktop checks passed.');
 } finally {
   await app.close();
 }
+
+console.log('Now a real website, on a mock dealership.');
+await run(process.execPath, [join(DESKTOP_DIR, 'scripts', 'live-walk.mjs')], {
+  cwd: REPO_DIR,
+  env: { ...process.env, LOT_CURRENT_DESKTOP: DESKTOP_DIR },
+});

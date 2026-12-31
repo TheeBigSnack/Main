@@ -71,7 +71,7 @@ h1 { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 650; letter-spac
 .sub { color: var(--muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .back { border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; background: var(--bg); color: var(--text); white-space: nowrap; }
 .back:hover { background: var(--surface); }
-body[data-screen="inventory"] .back { display: none; }
+body:not([data-screen="page"]) .back { display: none; }
 
 .practice { position: relative; }
 .practice summary { list-style: none; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
@@ -100,11 +100,11 @@ body[data-screen="inventory"] .back { display: none; }
    a screen of its own, so its hidden attribute is overruled and the screen
    decides. visibility, not display: the page behind must keep working. */
 .page .inventory, .page .inventory[hidden] { display: block; position: absolute; inset: 0; z-index: 2; background: var(--bg); }
-body[data-screen="inventory"] .page iframe.tab, body[data-screen="page"] .page .inventory { visibility: hidden; }
+body:not([data-screen="page"]) .page iframe.tab, body:not([data-screen="inventory"]) .page .inventory { visibility: hidden; }
 body:not([data-wired]) .inventory iframe { visibility: hidden; } /* until app.js has fitted it to its column */
 
 .tabstrip { display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--surface); }
-body[data-screen="inventory"] .tabstrip { display: none; }
+body:not([data-screen="page"]) .tabstrip { display: none; }
 .tabbtn { display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 5px 10px; border-radius: 7px; color: var(--muted); cursor: pointer; }
 .tabbtn:hover { color: var(--text); }
 .tabbtn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -118,6 +118,38 @@ body[data-screen="inventory"] .tabstrip { display: none; }
 .post iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
 #workerFrame { display: none; }
 @media (max-width: 1240px) { .menu { flex-basis: 176px; } .post { flex-basis: 360px; } }
+
+/* ---- the Website screen: the ignition ---- */
+.engine { position: absolute; inset: 0; z-index: 3; overflow: auto; background: var(--bg); }
+body:not([data-screen="engine"]) .engine { display: none; }
+body[data-screen="engine"] .post { display: none; }
+body[data-screen="engine"] .notes, body[data-screen="engine"] .practice, body[data-screen="engine"]:not([data-live]) .banner { display: none; }
+.engine [hidden] { display: none; }
+.scene { overflow: hidden; background: #10170f; }
+.scene svg { display: block; width: 100%; height: min(360px, 43vh); overflow: hidden; }
+.console { max-width: 720px; margin: 0 auto; padding: 16px 20px 24px; }
+.state { margin: 0 0 14px; font-size: 18px; font-weight: 600; text-wrap: balance; }
+.state.bad { color: var(--bad); font-size: 15px; }
+.console form:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.console .wide { grid-column: 1 / -1; }
+.console label { font-size: 13px; color: var(--muted); }
+.console input { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 15px; }
+.console .hint { margin: 0; color: var(--muted); font-size: 13px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; }
+.start, .plain, .danger { padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.start { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 650; }
+.console .danger { border-color: var(--bad); color: var(--bad); }
+.console button:disabled, .console input:disabled { opacity: 0.55; }
+.console dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 0 0 16px; }
+.console dt { color: var(--muted); font-size: 12px; }
+.console dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+#runNote { margin-bottom: 14px; color: var(--warn); }
+.confirm { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.confirm p { margin: 0 0 10px; }
+.lamp { width: 9px; height: 9px; border-radius: 50%; background: #4ade80; }
+.lamp.bad { background: #fbbf24; }
+/* a real website is connected: the practice controls and the practice website have no place, nor does the website's own tab, whose page is not in this window */
+body[data-live] .practice, body[data-live] #goWebsite, body[data-live] .tabbtn[data-tab="1"], body[data-live] #scenario { display: none; }
 
 .toasts { position: fixed; z-index: 50; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
 .toast { width: 320px; padding: 12px 14px; border-radius: 10px; background: #1c1f1d; color: #fff; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); font-size: 13px; }

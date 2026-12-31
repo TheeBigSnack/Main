@@ -7,7 +7,7 @@
   <link rel="icon" href="../extension/icons/icon32.png" />
   <link rel="stylesheet" href="app.css" />
 </head>
-<body data-screen="inventory">
+<body data-screen="engine">
   <!--
     The desktop application's page. demo/demo.js runs it: that file finds
     everything by element id, so every id in demo/index.html is here too
@@ -22,6 +22,7 @@
       <button type="button" data-go="todo"><span>To do</span><b class="n" data-count="todo"></b></button>
       <button type="button" data-go="mine"><span>My listings</span><b class="n" data-count="mine"></b></button>
       <button type="button" data-go="pilot"><span>Numbers</span></button>
+      <button type="button" id="goEngine"><span>Website</span><i class="lamp" id="lamp" hidden></i></button>
       <button type="button" data-go="settings"><span>Settings</span></button>
     </div>
     <div class="group open" aria-label="Open pages">
@@ -66,6 +67,48 @@
       <section class="stage" aria-labelledby="screenTitle">
         <div class="tabstrip" id="tabstrip" role="tablist" aria-label="Open pages"></div>
         <div class="page" id="page">
+          <div class="engine" id="engine">
+            <div class="scene" id="scene" aria-hidden="true"></div>
+            <div class="console">
+              <p class="state" id="engineState" role="status"></p>
+              <form id="linkForm" novalidate>
+                <label class="wide">Link to your dealership's used inventory page
+                  <input id="siteLink" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://www.your-dealership.com/used-vehicles/" />
+                </label>
+                <label>Your name
+                  <input id="yourName" type="text" autocomplete="off" />
+                </label>
+                <label>Your role
+                  <input id="yourRole" type="text" autocomplete="off" value="sales consultant" />
+                </label>
+                <p class="hint wide">Every description is signed with your name, role and dealership. The website is checked every 3 hours while the app is open; Settings turns that off.</p>
+                <div class="row wide">
+                  <button type="submit" class="start" id="startEngine">Start it up</button>
+                  <button type="button" class="plain" id="usePractice">Try the practice dealership</button>
+                </div>
+              </form>
+              <div id="running" hidden>
+                <dl>
+                  <div><dt>Website</dt><dd id="runSite"></dd></div>
+                  <div><dt>Last check</dt><dd id="runLast"></dd></div>
+                  <div><dt>Next check</dt><dd id="runNext"></dd></div>
+                </dl>
+                <p class="hint" id="runNote" hidden></p>
+                <div class="row">
+                  <button type="button" class="start" id="seeInventory">See the inventory</button>
+                  <button type="button" class="plain" id="checkNow">Check the website now</button>
+                  <button type="button" class="plain" id="changeSite">Disconnect</button>
+                </div>
+                <div id="confirmOff" class="confirm" hidden>
+                  <p>Disconnecting deletes this website's scans, settings and posted list from this computer.</p>
+                  <div class="row">
+                    <button type="button" class="danger" id="offYes">Disconnect and delete</button>
+                    <button type="button" class="plain" id="offNo">Keep it</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
           <div class="inventory" id="popupHost" hidden><iframe id="popupFrame" title="Inventory"></iframe></div>
         </div>
       </section>

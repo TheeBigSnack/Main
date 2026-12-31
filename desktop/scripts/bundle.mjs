@@ -23,7 +23,7 @@ export const DEFAULT_OUT = join(DESKTOP_DIR, 'build', 'app');
 export const BUNDLED_FOLDERS = ['demo', 'extension'];
 
 // The application page, copied into the bundle's demo/ folder.
-export const UI_FILES = ['app.html', 'app.css', 'app.js'];
+export const UI_FILES = ['app.html', 'app.css', 'app.js', 'ignition.js', 'live.js'];
 
 // Names that are never shipped: the drive's screenshots, its driver, and any
 // test or secret file that might sit in a folder above.

@@ -5,9 +5,10 @@
 // bundle.mjs applies this list to the bundled copies only; extension/ and
 // demo/ are never edited. Each entry is a phrase long enough to be a sentence
 // a person reads, never a lone word, because the same words are also code.
-// What they promise has to be true here too: chrome-shim.js never fires an
-// alarm, shows no permission prompt and keeps everything in memory, so these
-// say that a rescan runs from Practice controls and data lasts until closing.
+// What they promise has to be true here too, for both kinds of website: a
+// connected one is rescanned every 3 hours and saved (ui/live.js); the
+// practice dealership is rescanned only from Practice controls and forgotten
+// on closing. No permission prompt is ever shown.
 // A phrase that is no longer in its file fails the bundle, so a later change
 // to the extension cannot slip past this list.
 
@@ -34,19 +35,19 @@ export const WORDING = {
     ['Pre-fills them one at a time in the side panel; you click Publish on each.', 'Pre-fills them one at a time in the post panel; you click Publish on each.'],
     ['data-action="continueQueue">Continue in the side panel</button>', 'data-action="continueQueue">Continue in the post panel</button>'],
     ['as a queue: the side panel pre-fills each form', 'as a queue: the post panel pre-fills each form'],
-    ['The numbers your dealership sees, kept in this browser per website', 'The numbers your dealership sees, kept until you close the app, per website'],
+    ['The numbers your dealership sees, kept in this browser per website', 'The numbers your dealership sees, kept in this app per website'],
     ['The numbers start with the first post through the side panel.', 'The numbers start with the first post through the post panel.'],
     ["Copy the side panel's report when it happens", "Copy the post panel's report when it happens"],
-    ["is also kept in Chrome's sync storage under your own Google account, so it follows you to other computers.", 'is also kept as a profile until you close the app.'],
+    ["is also kept in Chrome's sync storage under your own Google account, so it follows you to other computers.", 'is also kept as a profile in this app.'],
     ['your Chrome version and time zone', 'your app engine version and time zone'],
-    ['Follows you to any computer you sign in to Chrome on.', 'Kept with your profile until you close the app.'],
+    ['Follows you to any computer you sign in to Chrome on.', 'Kept with your profile in this app.'],
     ['the side panel shows them so you can change them on the form', 'the post panel shows them so you can change them on the form'],
     ['Not ticked yet for this website: the side panel shows them before your first post', 'Not ticked yet for this website: the post panel shows them before your first post'],
-    ['Rescan this website every 3 hours while Chrome is open, and show the to-do count on the icon', 'Allow automatic rescans of this website, and show the to-do count in the left menu. This practice version runs one only when you click it in Practice controls.'],
+    ['Rescan this website every 3 hours while Chrome is open, and show the to-do count on the icon', 'Rescan this website every 3 hours while this app is open, and show the to-do count in the left menu (the practice dealership is rescanned only from Practice controls)'],
     ['>Chrome allows the automatic check only for https sites', '>The automatic check works only for https sites'],
     ['in the background (Chrome will ask).', 'in the background.'],
     ['in the background: granted. Lot Current then re-reads the website', 'in the background: granted. An automatic rescan re-reads the website'],
-    ['Scans and your posted list are kept in this browser, separately for each website.', 'Scans and your posted list are kept until you close the app, separately for each website.'],
+    ['Scans and your posted list are kept in this browser, separately for each website.', 'The scans and posted list of a connected website are saved on this computer; those of the practice dealership last until you close the app.'],
     ['`Continue in the side panel: ${entry.name}`', '`Continue in the post panel: ${entry.name}`'],
     ['Open the Lot Current side panel (Chrome menu → Side panel) to continue posting this car.', 'Continue posting this car in the post panel on the right.'],
     ['Open the Lot Current side panel (Chrome menu → Side panel) to work through the queue.', 'Work through the queue in the post panel on the right.'],
@@ -57,7 +58,7 @@ export const WORDING = {
     ['Open the Lot Current side panel (Chrome menu → Side panel) to continue set-up.', 'Continue set-up in the post panel on the right.'],
     [' The side panel shows the rules before your first post until you tick them.', ' The post panel shows the rules before your first post until you tick them.'],
     ["Couldn't ask Chrome for permission: ", "Couldn't ask for permission: "],
-    ['Automatic rescans are on: every 3 hours while Chrome is open.', 'Automatic rescans are allowed. This practice version runs one only when you click it in Practice controls.'],
+    ['Automatic rescans are on: every 3 hours while Chrome is open.', 'Automatic rescans are on: a connected website every 3 hours while this app is open, the practice dealership only from Practice controls.'],
     ["Your synced profile was removed from Chrome\\'s sync storage.", 'Your saved profile was removed.'],
     ["Couldn't reach Chrome's sync storage: ", "Couldn't reach the profile storage: "],
     ['`Chrome: ${chromeVersion()}`', '`App engine: ${chromeVersion()}`'],
@@ -80,7 +81,7 @@ export const WORDING = {
     ["from the side panel. Open the website's used inventory page and scan or post from the popup there instead.", "from the post panel. Open the website's used inventory page and scan or post from the inventory instead."],
     ["markWhere: ' in the popup'", "markWhere: ' in the inventory'"],
     ["Open your dealership's used inventory page, click the Lot Current icon and click <b>Scan website</b>. The cars ready to post then show here and on the popup's <b>Ready to post</b> tab;", 'Click <b>Scan website</b> in the inventory. The cars ready to post then show here and under <b>Ready to post</b> in the inventory;'],
-    ['Chrome asks for permission to reach vpic.nhtsa.dot.gov the first time.', 'It needs the internet, which this practice version does not use.'],
+    ['Chrome asks for permission to reach vpic.nhtsa.dot.gov the first time.', 'It works only with a connected website.'],
     ["Click the Lot Current icon in Chrome's toolbar, then Settings, and turn it on.", 'Click Settings in the left menu, and turn it on.'],
     ["It's now under <b>My listings</b> in the popup,", "It's now under <b>My listings</b> in the left menu,"],
     ["and Chrome hasn't let it read ${host} from here. Open ${host}'s used inventory page, then click Open & update price in the popup there.", "and it isn't allowed to read it from here. Click Open & update price under To do."],
@@ -98,7 +99,7 @@ export const WORDING = {
     ['>Chrome allows the automatic check only for https sites, so this site is checked by hand. The Scan button in the popup still works.', '>The automatic check works only for https sites, so this site is checked by hand. The Scan button in the inventory still works.'],
     ['so automatic rescans stay off for it. The Scan button in the popup still works by hand.', 'so automatic rescans stay off for it. The Scan button in the inventory still works by hand.'],
     ['Or skip: the Scan button in the popup still works by hand.', 'Or skip: the Scan button in the inventory still works by hand.'],
-    ['Every 3 hours while Chrome is open, Lot Current can re-read the website and put your to-do count on its toolbar icon:', 'Lot Current can re-read the website by itself and put your to-do count in the left menu (this practice version does it only when you click it in Practice controls):'],
+    ['Every 3 hours while Chrome is open, Lot Current can re-read the website and put your to-do count on its toolbar icon:', 'Every 3 hours while this app is open, Lot Current can re-read a connected website and put your to-do count in the left menu:'],
     ["' Chrome will ask.'", "''"],
     ['Automatic rescans are on; the icon shows your to-do count.', 'Automatic rescans are allowed; the left menu shows your to-do count.'],
     ["Couldn't ask Chrome for permission: ", "Couldn't ask for permission: "],
@@ -110,7 +111,7 @@ export const WORDING = {
     ['This website has not been scanned from the popup yet.', 'This website has not been scanned from the inventory yet.'],
   ],
   'extension/src/wizardSteps.js': [
-    ['the Marketplace form you open, keeps its data in your browser,', 'the Marketplace form you open, keeps its data until you close the app,'],
+    ['the Marketplace form you open, keeps its data in your browser,', 'the Marketplace form you open, keeps its data in this app,'],
     ["Chrome didn't allow automatic rescans, so they stay off.", 'Automatic rescans were not allowed, so they stay off.'],
     ['or Skip for now; the Scan button in the popup still works.', 'or Skip for now; the Scan button in the inventory still works.'],
   ],
@@ -120,7 +121,7 @@ export const WORDING = {
     ['from the side panel (the same permission automatic rescans use).', 'from the post panel (the same permission automatic rescans use).'],
   ],
   'extension/src/queueHold.js': [['from a server Chrome has not been allowed to read yet; Chrome asks when the form opens.', 'from a server Lot Current has not been allowed to read yet; that is settled when the form opens.']],
-  'extension/src/pilot.js': [['rescans happen every 3 hours while Chrome is open.', 'a rescan runs when you click it in Practice controls.']],
+  'extension/src/pilot.js': [['rescans happen every 3 hours while Chrome is open.', 'rescans happen every 3 hours while this app is open.']],
   'extension/src/storage.js': [
     ["Couldn't save: Chrome's storage for Lot Current is full.", "Couldn't save: Lot Current's storage is full."],
     ["Chrome's storage for Lot Current is ${percent}% full.", "Lot Current's storage is ${percent}% full."],
