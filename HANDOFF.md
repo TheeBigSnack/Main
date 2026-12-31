@@ -12,7 +12,7 @@ Written 2026-10-10 after Brandon's merge round. Every PR state below was read fr
 
 ### 0. Latest state (2026-10-28, read this first)
 - PR #27 (round 11) is merged as `b97b08c`. On 2026-10-28 the session that received Brandon's instruction was told to keep working until the session limit, re-check its own work, and approve for itself any approval it would otherwise need from him, other than a merge, a PR close and what section A lists as asking first. That approval belongs to that session only: a later session does not inherit it, and asks Brandon for any approval it needs. Every session keeps the rules of section A and the eight non-negotiables in CLAUDE.md. The seven rules of section A are copied word for word in the list below, and section A governs if the two ever differ. Items that need his decision are parked in this file.
-- PR #28 (round 12) is merged as `abd3688`, the default branch's head (read from GitHub on 2026-10-28). Round 13 is on `claude/project-thread-ofbx1q`, based on that head. Section 34 says what it holds, what was verified and what is still open.
+- PR #28 (round 12) is merged as `abd3688`, the default branch's head (read from GitHub on 2026-10-28). The round-12 work that came after #28 (116 commits, proofs 1 to 36) is on `claude/project-thread-ofbx1q`, and the integration branch `claude/project-thread-cis0ju` holds the same commits for the merge into the default branch. Section 34 says what it holds, what was verified and what is still open.
 - The default branch's unit suite was red from 22 October (a date-bound test); round 12 fixes it.
 - The seven rules of section A, word for word:
   - A person publishes every post. The extension never clicks Publish, Update, Delete or Mark as sold.
@@ -2020,7 +2020,7 @@ These were open in section 30.5 and are in the code now (the commits are on the 
 - Counts. `npm test` gives 2151 pass and 0 fail, with no test added, so README line 109 and START HERE section F still say 2151.
 - Mutation checks. No probe mutant has changed since `380b7bc`.
 - Browser flows. No file under `extension/`, `test/e2e/` or `scripts/e2e-all.mjs` changed after `cfff582`, so the run recorded in 34.31 still covers the app code at this head.
-- The one entry marked should in this run is check 15, which restates A. The next proof runs on the commit that adds this section, and its result goes in 34.37.
+- The one entry marked should in this run is check 15, which restates A. The next proof runs on the commit that adds this section, and its result goes in a new subsection after 34.36.
 
 ## 11. Quick reference
 ```
