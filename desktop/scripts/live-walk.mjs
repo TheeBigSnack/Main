@@ -200,8 +200,8 @@ try {
   await scenario('day2');
   await page.evaluate(() => { const a = window.__lotSyncHub.alarms; const n = 'lot-sync-rescan'; a.set(n, { ...a.get(n), scheduledTime: Date.now() - 1 }); const k = 'sites'; const s = window.__lotSyncHub.storageGet('local', k)[k]; for (const o of Object.values(s)) { o.lastScan = new Date(Date.now() - 3 * 3600e3).toISOString(); o.lastAttempt = null; } window.__lotSyncHub.storageSet('local', { [k]: s }); });
   await page.waitForFunction(() => Number(document.querySelector('[data-count="todo"]').textContent) > 0, null, { timeout: 40000 });
-  const reason = await page.evaluate(() => Object.values(window.__lotSyncHub.storageGet('local', 'sites').sites)[0].lastReason);
-  assert.equal(reason, 'alarm', 'the timer asked for it, not a person');
+  // the timer asked for it, not a person (written just after the to-do list)
+  await page.waitForFunction(() => Object.values(window.__lotSyncHub.storageGet('local', 'sites').sites)[0].lastReason === 'alarm', null, { timeout: 20000 });
   await page.click('[data-go="todo"]');
   await shot('live-07-todo.png');
   await page.click('#goEngine');
