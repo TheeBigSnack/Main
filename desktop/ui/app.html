@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lot Current</title>
+  <link rel="icon" href="../extension/icons/icon32.png" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body data-screen="inventory">
+  <!--
+    The desktop application's page. demo/demo.js runs it: that file finds
+    everything by element id, so every id in demo/index.html is here too
+    (test/desktop.test.js checks it), arranged as an application instead of a
+    pretend browser. app.js adds the left menu and the switch between the
+    inventory and the listing form. Bundled into demo/ by scripts/bundle.mjs.
+  -->
+  <nav class="menu" aria-label="Lot Current">
+    <div class="mark"><img src="../extension/icons/icon48.png" alt="" width="28" height="28" /><span>Lot Current</span></div>
+    <div class="group" id="menuViews">
+      <button type="button" data-go="ready"><span>Inventory</span><b class="n" data-count="ready"></b></button>
+      <button type="button" data-go="todo"><span>To do</span><b class="n" data-count="todo"></b></button>
+      <button type="button" data-go="mine"><span>My listings</span><b class="n" data-count="mine"></b></button>
+      <button type="button" data-go="pilot"><span>Numbers</span></button>
+      <button type="button" data-go="settings"><span>Settings</span></button>
+    </div>
+    <div class="group open" aria-label="Open pages">
+      <div class="label">Open pages</div>
+      <button type="button" id="goWebsite"><span>Practice website</span></button>
+      <button type="button" id="goListing" disabled><span>Listing form</span></button>
+    </div>
+    <p class="promise">You click Publish. Lot Current never does.</p>
+  </nav>
+
+  <div class="main">
+    <div class="banner" id="banner" role="note">Sandbox with sample data. Nothing here is Facebook or a real dealership.</div>
+    <header class="bar">
+      <button type="button" id="lotSyncButton" class="back">Back to inventory</button>
+      <div class="heading">
+        <h1 id="screenTitle">Inventory</h1>
+        <div class="sub" id="screenSub"></div>
+      </div>
+      <details class="practice" id="practice">
+        <summary>Practice controls</summary>
+        <div class="sheet">
+          <button type="button" id="day2" class="go">Day 2: a car sells and a price drops</button>
+          <button type="button" id="rescanNow">Run the automatic rescan now</button>
+          <label>Sample website
+            <select id="siteChoice">
+              <option value="service">Example Motors (inventory search service)</option>
+              <option value="standard">Example Auto Outlet (standard vehicle data)</option>
+            </select>
+          </label>
+          <button type="button" id="reset" class="danger">Reset sandbox</button>
+        </div>
+      </details>
+    </header>
+    <div class="notes">
+      <div id="scenario"></div>
+      <div id="siteNote" role="status" hidden></div>
+      <div id="rescanStatus" role="status" hidden></div>
+      <div id="linkNote" role="status" hidden></div>
+    </div>
+
+    <div class="work">
+      <section class="stage" aria-labelledby="screenTitle">
+        <div class="tabstrip" id="tabstrip" role="tablist" aria-label="Open pages"></div>
+        <div class="page" id="page">
+          <div class="inventory" id="popupHost" hidden><iframe id="popupFrame" title="Inventory"></iframe></div>
+        </div>
+      </section>
+      <aside class="post" id="sidepanel" aria-label="Post panel"><iframe id="panelFrame" title="Post panel"></iframe></aside>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <!-- What demo.js also writes to and the application does not show: the address, the reload button, the icon's badge, the pin and the how-to box. -->
+  <div class="unseen" hidden>
+    <div id="howto"></div>
+    <button type="button" id="reload">Reload</button>
+    <div id="url"></div>
+    <span id="badge" hidden></span>
+    <input type="checkbox" id="pinPopup" />
+  </div>
+  <iframe id="workerFrame" title="Background rescans (hidden)" hidden></iframe>
+
+  <script src="site/inventory.js"></script>
+  <script src="site-standard/inventory.js"></script>
+  <script src="chrome-shim.js"></script>
+  <script type="module" src="demo.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

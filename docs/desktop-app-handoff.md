@@ -1,5 +1,7 @@
 # Making Lot Current a standalone Windows application
 
+**Status, later the same evening:** steps 1 to 6 are done and step 7 runs in CI on Windows (the `desktop` job). HANDOFF.md section 0 has the current state; the rest of this file is the plan as it was written.
+
 Written 2026-12-30 (evening, New York time) when Brandon stopped the build and asked for these instructions. It assumes you know nothing about the earlier work. Follow the steps in order.
 
 ## 1. The goal

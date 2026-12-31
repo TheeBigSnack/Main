@@ -38,4 +38,11 @@ function isAllowedRequest(url, origin) {
   return u.origin === origin;
 }
 
-module.exports = { appOrigin, isAppUrl, isAllowedRequest };
+// The one permission the window grants: putting text on the clipboard, for the
+// Copy buttons. Reading the clipboard, the camera, the microphone, location,
+// notifications and the rest are refused.
+function isAllowedPermission(permission) {
+  return permission === 'clipboard-sanitized-write';
+}
+
+module.exports = { appOrigin, isAppUrl, isAllowedRequest, isAllowedPermission };

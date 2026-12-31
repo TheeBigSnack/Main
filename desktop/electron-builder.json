@@ -20,7 +20,8 @@
         "arch": ["x64"]
       }
     ],
-    "signAndEditExecutable": false
+    "icon": "icon.png",
+    "signExecutable": false
   },
   "portable": {
     "artifactName": "LotCurrent-${version}-windows-x64.exe"

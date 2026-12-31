@@ -74,6 +74,44 @@ jobs:
           path: demo/screenshots/
           if-no-files-found: ignore
 
+  # The Windows application, on Windows: the practice walk in the Electron
+  # window, then the portable .exe is built, opened as a person would open it,
+  # and walked again. The .exe is kept as an artifact; it is not signed.
+  desktop:
+    needs: unit
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      # does nothing when npm ci already fetched it
+      - run: node node_modules/electron/install.js
+        working-directory: desktop
+      - run: npm run test:desktop
+      - run: npm run dist:win
+        working-directory: desktop
+      - run: node desktop/scripts/check-exe.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LotCurrent-windows
+          path: desktop/dist/LotCurrent-*.exe
+          if-no-files-found: error
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-desktop
+          path: demo/screenshots/
+          if-no-files-found: ignore
+
   # The Supabase SQL checks (supabase/tests/*.sql) against a plain Postgres 16:
   # every migration applied in order, then each test file, each of which must
   # leave the database as it found it (the script checks). concurrency.sql runs

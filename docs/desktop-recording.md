@@ -1,0 +1,16 @@
+# Recording the two-minute demo with the Windows app
+
+Everything on screen is sample data, and the app works with the internet off.
+
+1. Double-click `LotCurrent-0.5.0-windows-x64.exe`. The first start takes several seconds because it unpacks itself. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the file is not signed.
+2. Start recording the window.
+3. **Scan (15 s).** Click **Scan website**, then **Inventory**. Four cars are ready; the other tabs say why each remaining car was held back.
+4. **Post (45 s).** Click **Post** on the 2020 Ford F-150. The post panel re-checks it and writes the description from the website's facts. Click **Open the Marketplace form** and watch it fill in, photos included. Click **Publish** yourself, then **It's posted, record it** in the panel.
+5. **A second car (20 s).** Click **Back to inventory** and do the same with the 2019 Honda Civic.
+6. **The next day (30 s).** Open **Practice controls** and click **Day 2**. Click **Back to inventory** if you are still on the listing, then **Rescan website**. **To do** shows the F-150 sold and the Civic $1,000 lower.
+7. **Fix both (30 s).** Click **Open & update price**, then **Edit listing** on the page; the new price is filled in and you click **Update**. Go to **To do**, click **Open listing** for the F-150, and click **Mark as sold**.
+8. **Numbers** shows how long each post took.
+
+To record again: **Practice controls**, then **Reset sandbox**. Closing the app also clears everything.
+
+Say plainly in the video that this is a practice dealership and a practice listing form, not Facebook.

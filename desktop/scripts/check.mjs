@@ -28,7 +28,7 @@ await bundle();
 console.log('Bundle ready. Running the sandbox walk in the desktop window.');
 await run(process.execPath, [join(REPO_DIR, 'demo', 'drive.mjs')], {
   cwd: REPO_DIR,
-  env: { ...process.env, LOTSYNC_DESKTOP: DESKTOP_DIR },
+  env: { ...process.env, LOT_CURRENT_DESKTOP: DESKTOP_DIR },
 });
 
 console.log('Walk passed. Checking the window itself.');
@@ -58,6 +58,13 @@ try {
   } finally {
     other.close();
   }
+
+  // The Copy buttons can write to the clipboard; nothing can read it.
+  await page.bringToFront();
+  const copied = await page.evaluate(() => navigator.clipboard.writeText('Lot Current').then(() => 'copied', (e) => e.message));
+  assert.equal(copied, 'copied');
+  const read = await page.evaluate(() => navigator.clipboard.readText().then(() => 'read', () => 'refused'));
+  assert.equal(read, 'refused');
 
   // The window's own address still answers: the sandbox is served by the app.
   const own = await page.evaluate(() => fetch('../extension/manifest.json', { cache: 'no-store' }).then((r) => r.status));

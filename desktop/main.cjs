@@ -2,18 +2,19 @@
 // Lot Current for Windows: the desktop window around the sandbox.
 //
 // What it does, in order: starts a small server on 127.0.0.1 (a free port)
-// that serves build/app/ (the sandbox pages, the extension and the practice
-// websites, copied in by scripts/bundle.mjs), opens one window on the sandbox,
+// that serves build/app/ (the application page, the pages it reuses and the
+// practice websites, copied in by scripts/bundle.mjs), opens one window on it,
 // and refuses every request that is not to that server. No Chrome, Node or
 // terminal is needed to run it.
 //
 // Nothing here clicks, types or publishes anything. A person does all of that
 // in the window, as in the extension.
 
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, dialog, screen } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const guard = require('./lib/guard.cjs');
+const { windowSize } = require('./lib/windowSize.cjs');
 
 const TITLE = 'Lot Current';
 let mainWindow = null;
@@ -31,15 +32,15 @@ async function startSandboxServer() {
   // only answers GET and HEAD and refuses paths outside the folder it serves.
   const { startServer } = await import(pathToFileURL(path.join(appDir(), 'demo', 'serve.mjs')).href);
   server = await startServer({ port: 0, host: '127.0.0.1', root: appDir(), quiet: true });
-  return `http://127.0.0.1:${server.address().port}/demo/`;
+  return `http://127.0.0.1:${server.address().port}/demo/app.html`;
 }
 
 function lockDownSession(origin) {
   const ses = mainWindow.webContents.session;
-  // The sandbox asks for no camera, microphone, location, notification or
-  // other permission; every request is refused.
-  ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
-  ses.setPermissionCheckHandler(() => false);
+  // Copying text is allowed; camera, microphone, location, notifications and
+  // every other permission are refused.
+  ses.setPermissionRequestHandler((_webContents, permission, callback) => callback(guard.isAllowedPermission(permission)));
+  ses.setPermissionCheckHandler((_webContents, permission) => guard.isAllowedPermission(permission));
   // The one network rule: only the app's own server (and inline data:/blob:).
   ses.webRequest.onBeforeRequest((details, callback) => {
     callback({ cancel: !guard.isAllowedRequest(details.url, origin) });
@@ -61,11 +62,8 @@ async function openWindow(url) {
   const origin = new URL(url).origin;
   mainWindow = new BrowserWindow({
     title: TITLE,
-    width: 1600,
-    height: 1000,
-    minWidth: 1280,
-    minHeight: 800,
-    useContentSize: true,
+    ...windowSize(screen.getPrimaryDisplay().workAreaSize),
+    center: true,
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#ffffff',
