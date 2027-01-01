@@ -85,7 +85,11 @@ function answerRequests(origin) {
   answer('letPersonAnswer', () => website.letPersonAnswer());
   answer('run', (source, args) => website.run(source, args));
   answer('fetch', (url, init) => website.request(url, init));
-  answer('forget', (how) => { website.close(); if (!(how && how.keepSaved)) store.clear(); });
+  answer('forget', async (how) => {
+    website.close();
+    if (!(how && how.keepSaved)) store.clear();
+    if (how && how.signOut) await website.forget();
+  });
   // a car's page on the dealership's website, in the person's own browser
   answer('openLink', (url) => {
     const ok = Boolean(website.url) && guard.isAllowedWebsiteRequest(url, { testSite }) && new URL(url).origin === new URL(website.url).origin;

@@ -88,7 +88,6 @@ try {
 }
 
 console.log('Now a real website, on a mock dealership.');
-await run(process.execPath, [join(DESKTOP_DIR, 'scripts', 'live-walk.mjs')], {
-  cwd: REPO_DIR,
-  env: { ...process.env, LOT_CURRENT_DESKTOP: DESKTOP_DIR },
-});
+for (const script of ['live-walk.mjs', 'live-platforms.mjs']) {
+  await run(process.execPath, [join(DESKTOP_DIR, 'scripts', script)], { cwd: REPO_DIR, env: { ...process.env, LOT_CURRENT_DESKTOP: DESKTOP_DIR } });
+}

@@ -15,6 +15,9 @@ import { createIgnition } from './ignition.js';
 
 const $ = (id) => document.getElementById(id);
 const PERIOD_MS = RESCAN_PERIOD_MINUTES * 60 * 1000;
+const RETRY_MS = 10 * 60 * 1000; // one more try after a check that failed: a laptop often wakes before its Wi-Fi does
+// The website refused, or Lot Current has no permission or settings for it: asking again soon changes nothing.
+const NO_SOONER = /\b(401|403|429)\b|permission|no settings/i;
 const SESSION = 'lotSyncSandbox.'; // the practice listings' keys (demo/marketplace/marketplace.js)
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -25,6 +28,11 @@ export function createLive({ show }) {
   let busy = false;
   let saveTimer = null;
   let retry = null; // what is saved for a website that did not open at this start
+
+  let switchTo = ''; // the other website's link a person was warned about, and pressed again for
+  const hostOf = (link) => {
+    try { return new URL(/^https?:\/\//i.test(link.trim()) ? link.trim() : `https://${link.trim()}`).host.replace(/^www\./, ''); } catch (e) { return ''; }
+  };
 
   const hub = () => window.__lotSyncHub;
   const stored = (key) => hub().storageGet('local', key)[key];
@@ -126,9 +134,14 @@ export function createLive({ show }) {
     if (!app) { say('Connecting a website works in the installed app.', true); return; }
     if (!$('siteLink').value.trim()) { say("Paste the link to your dealership's used inventory page.", true); $('siteLink').focus(); return; }
     if (!name || !role) { say('Add your name and role: every description is signed with them.', true); $(name ? 'yourRole' : 'yourName').focus(); return; }
+    const link = $('siteLink').value;
+    if (retry && hostOf(link) && hostOf(link) !== hostOf(retry.url) && switchTo !== link) {
+      switchTo = link;
+      say(`That's a different website. Connecting it deletes the saved scans and posted list of ${hostOf(retry.url)}. Press Start it up again to go ahead.`, true);
+      return;
+    }
     setBusy(true);
     say('Starting up…');
-    const link = $('siteLink').value;
     // the storage starts from the origin the website turns out to have, so it is filled in as the connection is made
     // (the website saved at the last start keeps its lists; any other begins empty)
     const known = retry;
@@ -156,12 +169,12 @@ export function createLive({ show }) {
   }
 
   // Back to the practice dealership, with nothing kept.
-  async function stop({ keepLink = false, keepSaved = false } = {}) {
+  async function stop({ keepLink = false, keepSaved = false, signOut = false } = {}) {
     const was = site;
     site = null;
     clearTimeout(saveTimer);
     saveTimer = null;
-    await app.forget({ keepSaved });
+    await app.forget({ keepSaved, signOut });
     delete document.body.dataset.live;
     $('banner').textContent = PRACTICE_BANNER;
     if (was) await window.__lotSyncSandbox.use('service');
@@ -179,13 +192,29 @@ export function createLive({ show }) {
     if (last && alarm) hub().alarms.set(RESCAN_ALARM, { ...alarm, scheduledTime: Date.parse(last) + PERIOD_MS });
   }
 
+  // A failed check is tried once more after ten minutes; if that fails too, the next one is three hours on.
+  let retriedAt = 0;
+  function retryTime() {
+    const info = entry();
+    if (!info || !info.auto || !info.lastError || !info.lastAttempt || NO_SOONER.test(info.lastError)) return null;
+    const failedAt = Date.parse(info.lastAttempt);
+    return failedAt - retriedAt < RETRY_MS * 3 ? null : failedAt + RETRY_MS;
+  }
+
   let checkedAt = null;
   function tick() {
     if (!site || busy) return;
     const info = entry();
     const last = info && latestOf(info.lastAttempt, info.lastScan);
     if (last !== checkedAt) { checkedAt = last; realign(); }
-    hub().fireDueAlarms();
+    const again = retryTime();
+    const alarm = hub().alarms.get(RESCAN_ALARM);
+    if (again && Date.now() >= again && !(alarm && alarm.scheduledTime <= Date.now())) {
+      retriedAt = Date.now();
+      hub().sendMessage(null, { type: 'rescanNow', origin: site.origin, reason: 'alarm' });
+    } else {
+      hub().fireDueAlarms();
+    }
     draw();
   }
   setInterval(tick, 5000);
@@ -219,14 +248,17 @@ export function createLive({ show }) {
     const cars = Object.values(snapshot.vehicles || {});
     const failed = info.lastError || '';
     engine.gauges({ cars: cars.length, ready: Number($('menuViews').querySelector('[data-count="ready"]').textContent) || 0, auto: Boolean(info.auto) });
-    say(failed ? 'Running, but the last check failed.' : "It's running. Your lot is loaded.");
-    $('lamp').classList.toggle('bad', Boolean(failed));
+    // a read that stopped before the end of the list says so here too, not only under To do
+    const part = snapshot.complete === false;
+    const partWhy = part ? ((stored(siteKeys(site.origin).diff) || {}).warnings || [])[0] || 'The website did not give the whole list.' : '';
+    say(failed ? 'Running, but the last check failed.' : part ? 'Running, but only part of your lot loaded.' : "It's running. Your lot is loaded.");
+    $('lamp').classList.toggle('bad', Boolean(failed || part));
     $('runSite').textContent = site.name;
     $('runLast').textContent = clock(latestOf(info.lastScan, snapshot.takenAt));
     const alarm = hub().alarms.get(RESCAN_ALARM);
-    $('runNext').textContent = !info.auto ? 'Off (turn it on in Settings)' : alarm ? until(alarm.scheduledTime - Date.now()) : '';
-    $('runNote').hidden = !failed;
-    $('runNote').textContent = failed ? `${failed} It tries again at the next check.` : '';
+    $('runNext').textContent = !info.auto ? 'Off (turn it on in Settings)' : alarm ? until((retryTime() || alarm.scheduledTime) - Date.now()) : '';
+    $('runNote').hidden = !(failed || part);
+    $('runNote').textContent = failed ? `${failed} It tries again at the next check.` : partWhy;
   }
 
   // ---------- the buttons ----------
@@ -239,7 +271,7 @@ export function createLive({ show }) {
   $('offYes').addEventListener('click', async () => {
     $('confirmOff').hidden = true;
     setBusy(true);
-    await stop();
+    await stop({ signOut: true });
     engine.set('off');
     setBusy(false);
     draw();

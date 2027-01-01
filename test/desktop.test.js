@@ -136,7 +136,7 @@ test('the desktop package pins Electron, names its entry and builds only the bun
 });
 
 test('the shell and its scripts parse as Node code', () => {
-  for (const file of ['main.cjs', 'lib/guard.cjs', 'scripts/bundle.mjs', 'scripts/launch.mjs', 'scripts/check.mjs', 'scripts/check-page.mjs', 'scripts/check-exe.mjs', 'scripts/wording.mjs', 'scripts/live-walk.mjs', 'scripts/read-site.mjs', 'lib/windowSize.cjs', 'lib/store.cjs', 'lib/website.cjs', 'preload.cjs']) {
+  for (const file of ['main.cjs', 'lib/guard.cjs', 'scripts/bundle.mjs', 'scripts/launch.mjs', 'scripts/check.mjs', 'scripts/check-page.mjs', 'scripts/check-exe.mjs', 'scripts/wording.mjs', 'scripts/live-walk.mjs', 'scripts/live-app.mjs', 'scripts/live-platforms.mjs', 'scripts/read-site.mjs', 'lib/windowSize.cjs', 'lib/store.cjs', 'lib/website.cjs', 'preload.cjs']) {
     execFileSync(process.execPath, ['--check', resolve(DESKTOP, file)], { stdio: 'pipe' });
   }
 });

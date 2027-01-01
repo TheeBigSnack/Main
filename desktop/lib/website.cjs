@@ -208,7 +208,14 @@ function createWebsite({ BrowserWindow, session, appFolder, testSite = false }) 
     current = '';
   }
 
-  return { open, letPersonAnswer, run, request, close, get url() { return current; } };
+  // Disconnect: what the website itself left on this computer goes too.
+  async function forget() {
+    close();
+    await siteSession().clearStorageData();
+    await siteSession().clearCache();
+  }
+
+  return { open, forget, letPersonAnswer, run, request, close, get url() { return current; } };
 }
 
 module.exports = { createWebsite, isReader, readerSources, whyItFailed, whyTurnedAway };
