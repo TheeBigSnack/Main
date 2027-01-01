@@ -75,8 +75,8 @@ jobs:
           if-no-files-found: ignore
 
   # The Windows application, on Windows: the practice walk in the Electron
-  # window, then the portable .exe is built, opened as a person would open it,
-  # and walked again. The .exe is kept as an artifact; it is not signed.
+  # window, then the installer is built and run, and the installed app is timed,
+  # opened and walked again. The installer is kept as an artifact; it is not signed.
   desktop:
     needs: unit
     runs-on: windows-latest

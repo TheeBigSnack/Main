@@ -3,11 +3,12 @@
 // A person pastes the link and presses Start it up. The app opens that
 // website in a hidden page (desktop/lib/website.cjs), the extension's readers
 // are tried on it, and the inventory frame's own Scan button does the first
-// scan. From then on the extension's own 3-hour alarm rescans it, for as long
+// scan, all while the key turns. From then on the extension's own 3-hour alarm rescans it, for as long
 // as the app is open; a check that came due while it was closed runs at the
-// next start. Everything is saved on this computer.
+// next start. Everything is saved on this computer, and a later start shows the
+// saved lot at once and opens the website behind it.
 
-import { ADAPTERS, unsupportedSiteMessage } from '../extension/adapters/index.js';
+import { ADAPTERS, adapterById, unsupportedSiteMessage } from '../extension/adapters/index.js';
 import { probeSiteInPage } from '../extension/src/scan.js';
 import { siteKeys, SITES_KEY } from '../extension/src/storageKeys.js';
 import { RESCAN_ALARM, RESCAN_PERIOD_MINUTES, latestOf, originsFor } from '../extension/src/rescanSchedule.js';
@@ -27,12 +28,10 @@ export function createLive({ show }) {
   let site = null; // { url, origin, name } while a website is connected
   let busy = false;
   let saveTimer = null;
-  let retry = null; // what is saved for a website that did not open at this start
-
-  let switchTo = ''; // the other website's link a person was warned about, and pressed again for
-  const hostOf = (link) => {
-    try { return new URL(/^https?:\/\//i.test(link.trim()) ? link.trim() : `https://${link.trim()}`).host.replace(/^www\./, ''); } catch (e) { return ''; }
-  };
+  // Opening the website: a promise of { ok, error?, person? }. The readers wait for it; the screen doesn't.
+  let opening = null;
+  let triedAt = 0;
+  let offline = ''; // why the website did not open, while the saved lot is shown
 
   const hub = () => window.__lotSyncHub;
   const stored = (key) => hub().storageGet('local', key)[key];
@@ -76,25 +75,51 @@ export function createLive({ show }) {
     throw new Error(unsupportedSiteMessage());
   }
 
-  async function connect(link, saved) {
+  async function openSite(link, { person = false } = {}) {
+    triedAt = Date.now();
     let opened = await app.open(link);
-    if (!opened.ok && opened.person) {
+    if (!opened.ok && opened.person && person) {
       say("The website wants to check who's visiting. Its page is open in another window: answer what it asks, or close that window if it says you're blocked.");
       opened = await app.letPersonAnswer();
     }
-    if (!opened.ok) throw new Error(opened.error);
-    const { adapter, service, page } = await findReader();
-    site = { url: opened.url, origin: opened.origin, name: (page && page.name) || new URL(opened.url).host.replace(/^www\./, '') };
+    if (opened.ok && site && opened.origin !== site.origin) {
+      opened = { ok: false, moved: true, error: `The website now sends visitors to ${new URL(opened.url).host}. Disconnect it here, then connect the new address.` };
+    }
+    offline = opened.ok ? '' : opened.error;
+    return opened;
+  }
+
+  // Shows a website in the application's pages, with what is saved for it.
+  async function use(adapter, service, saved) {
     await window.__lotSyncSandbox.use({
       label: site.name,
       url: site.url,
       origin: site.origin,
-      remote: { run: (source, args) => app.run(source, args), fetch: (url, init) => app.fetch(url, init), saved, changed: saveSoon, notify: (o) => app.notify(o.title, o.message) },
+      remote: {
+        run: async (source, args) => {
+          const opened = await opening;
+          if (!opened.ok) throw new Error(opened.error);
+          return app.run(source, args);
+        },
+        fetch: (url, init) => app.fetch(url, init),
+        saved,
+        changed: saveSoon,
+        notify: (o) => app.notify(o.title, o.message),
+      },
     });
     document.body.dataset.live = 'true';
     $('banner').textContent = `Real inventory from ${site.name}. The listing form is a practice copy: nothing is posted to Facebook.`;
     // Giving the link is the permission to read that website; a car's photo servers are still asked for in the post panel.
     hub().permissionsRequest({ origins: originsFor({ origin: site.origin, adapter: adapter.PLATFORM.id }, adapter.origins(service)) });
+  }
+
+  async function connect(link, name, role) {
+    opening = openSite(link, { person: true });
+    const opened = await opening;
+    if (!opened.ok) throw new Error(opened.error);
+    const { adapter, service, page } = await findReader();
+    site = { url: opened.url, origin: opened.origin, name: (page && page.name) || new URL(opened.url).host.replace(/^www\./, '') };
+    await use(adapter, service, fresh(site.origin, name, role));
   }
 
   // What the extension's storage starts from on a new website. The posting rules are not ticked here: the post panel shows them before the first post.
@@ -135,31 +160,23 @@ export function createLive({ show }) {
     if (!$('siteLink').value.trim()) { say("Paste the link to your dealership's used inventory page.", true); $('siteLink').focus(); return; }
     if (!name || !role) { say('Add your name and role: every description is signed with them.', true); $(name ? 'yourRole' : 'yourName').focus(); return; }
     const link = $('siteLink').value;
-    if (retry && hostOf(link) && hostOf(link) !== hostOf(retry.url) && switchTo !== link) {
-      switchTo = link;
-      say(`That's a different website. Connecting it deletes the saved scans and posted list of ${hostOf(retry.url)}. Press Start it up again to go ahead.`, true);
-      return;
-    }
     setBusy(true);
     say('Starting up…');
-    // the storage starts from the origin the website turns out to have, so it is filled in as the connection is made
-    // (the website saved at the last start keeps its lists; any other begins empty)
-    const known = retry;
-    const mine = () => (known && new URL(known.url).origin === site.origin ? known : fresh(site.origin, name, role));
-    const work = connect(link, { get storage() { return mine().storage; }, get session() { return mine().session; } });
+    // the website is opened and read while the key turns; the starter cranks for as long as that takes
+    const work = connect(link, name, role).then(() => {
+      say(`Connected to ${site.name}. Reading the cars…`);
+      return scan();
+    });
     work.catch(() => {}); // awaited below, once the key is turned
     await engine.turnKey();
     try {
       await work;
-      say(`Connected to ${site.name}. Reading the cars…`);
       await engine.catches();
-      await scan();
-      retry = null;
       realign();
       setBusy(false);
       saveNow();
     } catch (e) {
-      await stop({ keepLink: true, keepSaved: Boolean(known) });
+      await stop({ keepLink: true });
       await engine.stalls();
       say(String((e && e.message) || e), true);
     } finally {
@@ -169,12 +186,13 @@ export function createLive({ show }) {
   }
 
   // Back to the practice dealership, with nothing kept.
-  async function stop({ keepLink = false, keepSaved = false, signOut = false } = {}) {
+  async function stop({ keepLink = false, signOut = false } = {}) {
     const was = site;
     site = null;
     clearTimeout(saveTimer);
     saveTimer = null;
-    await app.forget({ keepSaved, signOut });
+    await app.forget({ signOut });
+    offline = '';
     delete document.body.dataset.live;
     $('banner').textContent = PRACTICE_BANNER;
     if (was) await window.__lotSyncSandbox.use('service');
@@ -201,12 +219,23 @@ export function createLive({ show }) {
     return failedAt - retriedAt < RETRY_MS * 3 ? null : failedAt + RETRY_MS;
   }
 
+  let refused = false;
+  async function reopen(options) {
+    opening = openSite(site.url, options);
+    const opened = await opening;
+    refused = Boolean(opened.person || opened.moved);
+    draw();
+    return opened;
+  }
+
   let checkedAt = null;
   function tick() {
     if (!site || busy) return;
     const info = entry();
     const last = info && latestOf(info.lastAttempt, info.lastScan);
     if (last !== checkedAt) { checkedAt = last; realign(); }
+    // a website that did not open is tried again every ten minutes, unless it turned the app away
+    if (offline && !refused && Date.now() - triedAt >= RETRY_MS) reopen();
     const again = retryTime();
     const alarm = hub().alarms.get(RESCAN_ALARM);
     if (again && Date.now() >= again && !(alarm && alarm.scheduledTime <= Date.now())) {
@@ -243,7 +272,7 @@ export function createLive({ show }) {
     $('linkForm').hidden = Boolean(snapshot);
     $('running').hidden = !snapshot;
     $('lamp').hidden = !snapshot;
-    if (!snapshot) return;
+    if (!snapshot) { $('offNote').hidden = true; return; }
     const info = entry() || {};
     const cars = Object.values(snapshot.vehicles || {});
     const failed = info.lastError || '';
@@ -251,14 +280,17 @@ export function createLive({ show }) {
     // a read that stopped before the end of the list says so here too, not only under To do
     const part = snapshot.complete === false;
     const partWhy = part ? ((stored(siteKeys(site.origin).diff) || {}).warnings || [])[0] || 'The website did not give the whole list.' : '';
-    say(failed ? 'Running, but the last check failed.' : part ? 'Running, but only part of your lot loaded.' : "It's running. Your lot is loaded.");
-    $('lamp').classList.toggle('bad', Boolean(failed || part));
+    say(offline ? "Your website didn't open. This is your lot from the last check." : failed ? 'Running, but the last check failed.' : part ? 'Running, but only part of your lot loaded.' : "It's running. Your lot is loaded.");
+    engine.light('lampLink', !offline);
+    $('lamp').classList.toggle('bad', Boolean(offline || failed || part));
     $('runSite').textContent = site.name;
     $('runLast').textContent = clock(latestOf(info.lastScan, snapshot.takenAt));
     const alarm = hub().alarms.get(RESCAN_ALARM);
     $('runNext').textContent = !info.auto ? 'Off (turn it on in Settings)' : alarm ? until((retryTime() || alarm.scheduledTime) - Date.now()) : '';
-    $('runNote').hidden = !(failed || part);
-    $('runNote').textContent = failed ? `${failed} It tries again at the next check.` : partWhy;
+    $('offNote').hidden = !offline;
+    $('offNote').textContent = offline ? `Your website didn't open, so this is your lot from the last check (${$('runLast').textContent}). See Website.` : '';
+    $('runNote').hidden = !(offline || failed || part);
+    $('runNote').textContent = offline ? `${offline} ${refused ? 'Press Check the website now to try again.' : 'It tries again by itself in a few minutes, or press Check the website now.'}` : failed ? `${failed} It tries again at the next check.` : partWhy;
   }
 
   // ---------- the buttons ----------
@@ -281,51 +313,49 @@ export function createLive({ show }) {
     setBusy(true);
     $('checkNow').textContent = 'Checking…';
     let failed = '';
-    try { await scan(); } catch (e) { failed = String((e && e.message) || e); }
+    try {
+      if (offline) {
+        const opened = await reopen({ person: true });
+        if (!opened.ok) throw new Error(opened.error);
+      }
+      await scan();
+    } catch (e) { failed = String((e && e.message) || e); }
     $('checkNow').textContent = 'Check the website now';
     setBusy(false);
     realign();
     saveNow();
     draw();
     show('engine');
-    if (failed) { $('runNote').hidden = false; $('runNote').textContent = failed; }
+    if (failed && !offline) { $('runNote').hidden = false; $('runNote').textContent = failed; }
   });
 
   // ---------- at the start ----------
 
-  // A website connected before: open it again, with everything it had. The practice listings' addresses carry this start's address.
+  // A website connected before: its saved lot is shown at once, and the website
+  // opens behind it. A post re-reads its car first, so an old list is never
+  // what a listing is filled from. The practice listings' addresses carry this
+  // start's address.
   async function resume() {
     if (!app) return;
     const text = await app.saved();
     if (!text || !text.url) return;
     const saved = text.appOrigin ? JSON.parse(JSON.stringify(text).replaceAll(text.appOrigin, location.origin)) : text;
     $('siteLink').value = saved.url;
+    const origin = new URL(saved.url).origin;
+    const info = ((((saved.storage || {}).local || {})[SITES_KEY]) || {})[origin];
+    const adapter = info && adapterById(info.adapter);
+    if (!adapter || !info.service) return; // nothing was ever read from it: the link is there to start again
     setBusy(true);
-    say('Starting up…');
-    const work = connect(saved.url, { storage: saved.storage, session: saved.session });
-    work.catch(() => {});
-    await engine.turnKey();
-    try {
-      await work;
-      await engine.catches();
-      setBusy(false);
-      realign();
-      saveNow();
-      draw();
-      show('ready');
-      tick(); // a check that came due while the app was closed
-    } catch (e) {
-      // nothing saved is lost: the link can be tried again, or the app opened again later
-      await engine.stalls();
-      setBusy(false);
-      retry = saved;
-      site = null;
-      const who = (Object.entries((saved.storage || {}).local || {}).find(([key]) => key.startsWith('settings:')) || [])[1];
-      $('yourName').value = (who && who.salesperson && who.salesperson.name) || '';
-      $('yourRole').value = (who && who.salesperson && who.salesperson.title) || '';
-      say(`${String((e && e.message) || e)} Your lists are still saved: press Start it up to try again.`, true);
-      $('linkForm').hidden = false;
-    }
+    site = { url: saved.url, origin, name: info.name || new URL(saved.url).host.replace(/^www\./, '') };
+    const opened = reopen();
+    await use(adapter, info.service, { storage: saved.storage, session: saved.session });
+    engine.set('on');
+    setBusy(false);
+    realign();
+    draw();
+    show('ready');
+    await opened;
+    tick(); // a check that came due while the app was closed
   }
 
   say('Paste your link, then turn the key.');

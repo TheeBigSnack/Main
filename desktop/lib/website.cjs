@@ -57,6 +57,7 @@ function whyItFailed(error) {
   const code = String((error && (error.code || error.message)) || error);
   if (/ERR_NAME_NOT_RESOLVED/.test(code)) return 'No website answers at that address. Check the link for a typo.';
   if (/ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED/.test(code)) return 'This computer is not connected to the internet.';
+  if (/ERR_CONNECTION|ERR_TIMED_OUT|ERR_EMPTY_RESPONSE|ERR_ADDRESS_UNREACHABLE/.test(code)) return 'The website is not answering right now.';
   if (/ERR_CERT|ERR_SSL/.test(code)) return "The website's security certificate is not valid, so it was not opened.";
   if (/ERR_BLOCKED_BY_CLIENT/.test(code)) return 'That link leads somewhere Lot Current does not go.';
   return `The website could not be opened (${code.replace(/^Error:\s*/, '').slice(0, 120)}).`;

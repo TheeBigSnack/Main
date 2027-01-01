@@ -20,7 +20,7 @@
 // Facebook also reformats numbers as you type ("36603" -> "36,603").
 
 export async function fillFormInPage(map, data) {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms * (map.pace > 0 ? map.pace : 1)));
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const text = (el) => (el && el.textContent ? el.textContent.replace(/\s+/g, ' ').trim() : '');
   const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

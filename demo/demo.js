@@ -314,8 +314,9 @@ function marketOverrides() {
     listingUrlPattern: '^' + escapeRe(MARKET_BASE + 'item.html?id=') + '(\\d+)',
     afterPublishPatterns: ['^' + escapeRe(MARKET_BASE + 'selling.html')],
     yourListingsUrl: MARKET_BASE + 'selling.html',
-    settleMs: 300,
+    settleMs: 100,
     recheckMs: 800,
+    pace: 0.25,
   };
 }
 

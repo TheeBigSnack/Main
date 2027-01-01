@@ -87,7 +87,7 @@ function answerRequests(origin) {
   answer('fetch', (url, init) => website.request(url, init));
   answer('forget', async (how) => {
     website.close();
-    if (!(how && how.keepSaved)) store.clear();
+    store.clear();
     if (how && how.signOut) await website.forget();
   });
   // a car's page on the dealership's website, in the person's own browser

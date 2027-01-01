@@ -17,14 +17,24 @@
   "win": {
     "target": [
       {
-        "target": "portable",
-        "arch": ["x64"]
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
       }
     ],
     "icon": "icon.png",
     "signExecutable": false
   },
-  "portable": {
-    "artifactName": "LotCurrent-${version}-windows-x64.exe"
+  "electronLanguages": [
+    "en-US"
+  ],
+  "nsis": {
+    "artifactName": "LotCurrent-Setup-${version}.exe",
+    "oneClick": true,
+    "perMachine": false,
+    "runAfterFinish": true,
+    "createDesktopShortcut": true,
+    "deleteAppDataOnUninstall": false
   }
 }

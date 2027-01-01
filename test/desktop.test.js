@@ -126,7 +126,10 @@ test('the desktop package pins Electron, names its entry and builds only the bun
   const builder = JSON.parse(readFileSync(join(DESKTOP, 'electron-builder.json'), 'utf8'));
   assert.equal(builder.productName, 'Lot Current');
   assert.equal(builder.asar, false);
-  assert.deepEqual(builder.win.target, [{ target: 'portable', arch: ['x64'] }]);
+  assert.deepEqual(builder.win.target, [{ target: 'nsis', arch: ['x64'] }]);
+  // installed once for this person, no administrator needed; a portable file would unpack itself at every start
+  assert.equal(builder.nsis.oneClick, true);
+  assert.equal(builder.nsis.perMachine, false);
   assert.equal(builder.win.icon, 'icon.png', "the file carries Lot Current's icon, not Electron's");
   assert.equal(builder.win.signExecutable, false, 'not signed: a certificate is a paid service the owner has to approve');
   assert.deepEqual(pngSize(readFileSync(join(DESKTOP, 'icon.png'))), { width: 256, height: 256 });

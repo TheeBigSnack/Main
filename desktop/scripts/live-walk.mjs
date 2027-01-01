@@ -85,7 +85,7 @@ try {
   await page.fill('#siteLink', emptyUrl + 'ask');
   await page.click('#startEngine');
   await page.waitForFunction(() => document.getElementById('hand').style.visibility === 'visible');
-  for (const [n, ms] of [['a-hand', 900], ['b-carry', 500], ['c-turn', 700]]) { await page.waitForTimeout(ms); await shot(`live-03${n}.png`); }
+  for (const [n, ms] of [['a-hand', 250], ['b-carry', 250], ['c-turn', 400]]) { await page.waitForTimeout(ms); await shot(`live-03${n}.png`); }
   await stateIs(/wants to check who's visiting/);
   const browser = page.context().browser();
   const asks = (browser && browser.contexts().length ? browser.contexts() : [page.context()]).flatMap((c) => c.pages()).find((p) => /\/ask$/.test(p.url()));
@@ -162,29 +162,28 @@ try {
   assert.ok(Number(await page.textContent('[data-count="todo"]')) > 0);
   assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('lotSyncSandbox.listings')) && 1), 1, 'and so is its practice listing');
 
-  // ---- 6. The website is down at the next start: it says so and keeps the lists ----
+  // ---- 6. The website is down at the next start: the saved lot is there at once, says it is old, and recovers ----
   await app.close();
   await new Promise((ok) => { mock.closeAllConnections(); mock.close(ok); });
   app = await openApp({ data });
   page = app.page;
   watch();
-  await stateIs(/still saved/);
-  assert.equal(JSON.parse(readFileSync(savedFile, 'utf8')).url, siteUrl);
-  assert.equal(await page.inputValue('#yourName'), 'Sam');
-  await page.waitForFunction(() => !document.getElementById('startEngine').disabled);
-  await page.click('#startEngine');
-  await page.waitForTimeout(2500);
-  await page.waitForFunction(() => !document.getElementById('startEngine').disabled);
-  assert.ok(existsSync(savedFile), 'a second failed try keeps the lists too');
-  // another website's link would replace those lists: it says so, and waits for a second press
-  await page.fill('#siteLink', 'https://www.example.com/used/');
-  await page.click('#startEngine');
-  assert.match(await state(), /different website.*deletes the saved scans and posted list/);
-  assert.equal(await page.locator('#startEngine').isDisabled(), false, 'nothing was started');
-  await page.fill('#siteLink', siteUrl);
+  await page.waitForFunction(() => document.getElementById('screenTitle').textContent === 'Inventory' && document.body.dataset.live);
+  assert.equal(await page.textContent('[data-count="mine"]'), '1');
+  await page.waitForFunction(() => !document.getElementById('offNote').hidden);
+  assert.match(await page.textContent('#offNote'), /didn't open, so this is your lot from the last check/);
+  await page.click('#goEngine');
+  await shot('live-10-offline.png');
+  assert.match(await page.textContent('#runNote'), /^The website is not answering right now\. It tries again by itself/);
+  await stateIs(/didn't open/);
+  await page.click('#checkNow');
+  await page.waitForFunction(() => !document.getElementById('checkNow').disabled);
+  assert.match(await state(), /didn't open/);
+  assert.equal(JSON.parse(readFileSync(savedFile, 'utf8')).url, siteUrl, 'a failed try keeps the lists');
   const again = await startMockSite(Number(new URL(siteUrl).port));
-  await page.click('#startEngine');
+  await page.click('#checkNow');
   await stateIs(/It's running/);
+  assert.equal(await page.locator('#offNote').getAttribute('hidden'), '');
   assert.equal(await page.textContent('[data-count="mine"]'), '1');
 
   // ---- 7. Disconnect: gone from this computer, and the practice dealership is back ----

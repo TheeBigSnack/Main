@@ -85,7 +85,7 @@ export async function openApp({ data }) {
   const store = createStore(data);
   const page = await context.newPage();
   const pack = (r) => (r.ok ? { ...r, body: Buffer.from(r.body).toString('base64') } : r);
-  const answers = { saved: () => store.read(), save: (d) => store.write(d), open: (l) => website.open(l), letPersonAnswer: () => website.letPersonAnswer(), run: (s, a) => website.run(s, a), fetch: async (u, i) => pack(await website.request(u, i)), forget: async (how) => { website.close(); if (!(how && how.keepSaved)) store.clear(); if (how && how.signOut) await website.forget(); }, openLink: () => true, notify: () => {} };
+  const answers = { saved: () => store.read(), save: (d) => store.write(d), open: (l) => website.open(l), letPersonAnswer: () => website.letPersonAnswer(), run: (s, a) => website.run(s, a), fetch: async (u, i) => pack(await website.request(u, i)), forget: async (how) => { website.close(); store.clear(); if (how && how.signOut) await website.forget(); }, openLink: () => true, notify: () => {} };
   await page.exposeFunction('__app', (name, args) => answers[name](...args));
   await page.addInitScript((names) => {
     if (window !== window.top) return;

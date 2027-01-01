@@ -130,27 +130,27 @@ export function createIgnition(element) {
     const from = where;
     lights(false);
     hand.style.visibility = 'visible';
-    await move(hand, AWAY, from, 620, 'cubic-bezier(0.2, 0.8, 0.3, 1)');
+    await move(hand, AWAY, from, 360, 'cubic-bezier(0.2, 0.8, 0.3, 1)');
     if (from === REST) {
-      await together(REST, OUTSIDE, 620);
-      await together(OUTSIDE, IN, 340, 'ease-in');
+      await together(REST, OUTSIDE, 380);
+      await together(OUTSIDE, IN, 200, 'ease-in');
     }
-    await together(from === REST ? IN : from, START, 260);
+    await together(from === REST ? IN : from, START, 200);
     where = START;
     svg.classList.add('lit');
     if (!still()) {
       cranking = $('dash').animate([{ transform: 'translate(0,0)' }, { transform: 'translate(-1.5px,1.5px)' }, { transform: 'translate(1.5px,-1px)' }, { transform: 'translate(0,0)' }], { duration: 110, iterations: Infinity });
     }
-    await wait(still() ? 0 : 500);
+    await wait(still() ? 0 : 250);
   }
 
   async function letGo(to) {
     if (cranking) cranking.cancel();
     cranking = null;
-    await together(where, to, 240);
+    await together(where, to, 180);
     where = to;
-    await move(hand, to, AWAY, 520, 'ease-in');
-    hand.style.visibility = 'hidden';
+    // the hand leaves while the app goes on: nobody waits for it
+    move(hand, to, AWAY, 480, 'ease-in').then(() => { hand.style.visibility = 'hidden'; });
   }
 
   async function catches() {
@@ -159,9 +159,7 @@ export function createIgnition(element) {
     needle('cars', 1);
     needle('ready', 1);
     await letGo(ON);
-    needle('cars', 0);
-    needle('ready', 0);
-    await wait(still() ? 0 : 400);
+    await wait(still() ? 0 : 200); // the needles are on their way up; gauges() brings them to the count
   }
 
   async function stalls() {
