@@ -8,6 +8,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { chromium } from 'playwright';
 import { DESKTOP_DIR, REPO_DIR } from './bundle.mjs';
 
 const PORT = 9333;
@@ -30,7 +31,16 @@ async function open() {
   const app = spawn(exe, [`--remote-debugging-port=${PORT}`], { stdio: 'inherit' });
   while (Date.now() - from < 120000) {
     const pages = await fetch(`${address}/json/list`).then((r) => r.json(), () => []);
-    if (pages.some((p) => /\/demo\/app\.html/.test(p.url))) return app;
+    if (pages.some((p) => /\/demo\/app\.html/.test(p.url))) {
+      // open is when its screen is drawn and its buttons work, not when the window exists
+      const browser = await chromium.connectOverCDP(address);
+      const page = browser.contexts()[0].pages().find((p) => /\/demo\/app\.html/.test(p.url()));
+      await page.waitForSelector('body[data-wired]');
+      await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+      const took = seconds(from);
+      await browser.close(); // lets go of it; the app stays open
+      return { app, took };
+    }
     await new Promise((ok) => setTimeout(ok, 100));
   }
   throw new Error('The window did not open within 2 minutes.');
@@ -45,8 +55,9 @@ let status = 1;
 try {
   for (const which of ['first', 'second', 'third']) {
     if (app) await end(app);
-    app = await open();
-    console.log(`Its window opened after ${seconds(from)} s (${which} start).`);
+    const opened = await open();
+    app = opened.app;
+    console.log(`Its window opened, ready to use, after ${opened.took} s (${which} start).`);
   }
   status = spawnSync(process.execPath, [join(REPO_DIR, 'demo', 'drive.mjs')], { cwd: REPO_DIR, stdio: 'inherit', env: { ...process.env, LOT_CURRENT_CDP: address } }).status ?? 1;
 } finally {
