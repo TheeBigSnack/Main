@@ -52,6 +52,10 @@ export const FORM_MAP = Object.freeze({
   // After filling, wait this long and read everything back: the live form
   // restores a saved draft over the fields a few seconds in (seen 2026-09-27).
   recheckMs: 3000,
+  // Every wait inside the fill is multiplied by this. 1 is what the live form
+  // was seen to need; only a practice form, which draws at once and restores no
+  // draft, is filled with less.
+  pace: 1,
   // Photos. The page's own limit wording is read first (several spellings);
   // the live form's exact wording is still to be captured (see README).
   fileInput: 'input[type="file"]',
@@ -126,7 +130,7 @@ export const FORM_MAP = Object.freeze({
 // fill code may touch (non-negotiable 1; test/posting.test.js checks it).
 // The side panel builds its map this way for every form, and a saved post
 // does not carry one: a reopened panel builds it again.
-export const DEV_OVERRIDE_KEYS = Object.freeze(['createUrl', 'listingUrlPattern', 'afterPublishPatterns', 'yourListingsUrl', 'settleMs', 'recheckMs']);
+export const DEV_OVERRIDE_KEYS = Object.freeze(['createUrl', 'listingUrlPattern', 'afterPublishPatterns', 'yourListingsUrl', 'settleMs', 'recheckMs', 'pace']);
 
 export function applyOverrides(map, overrides) {
   if (!overrides || typeof overrides !== 'object') return map;

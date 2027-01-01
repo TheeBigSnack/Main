@@ -17,3 +17,8 @@ store/screenshots/
 # sections 3 and 4): the Numbers tab's and the manager view's CSVs stay out
 lot-current-pilot-*.csv
 lot-current-manager-*.csv
+# the desktop app: its installed tools and its build output (the bundle copy and the Windows file)
+desktop/node_modules/
+desktop/build/
+desktop/dist/
+desktop/install.log

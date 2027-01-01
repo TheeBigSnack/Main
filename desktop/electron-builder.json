@@ -1,0 +1,40 @@
+{
+  "appId": "com.lotcurrent.desktop",
+  "productName": "Lot Current",
+  "copyright": "Lot Current",
+  "directories": {
+    "output": "dist"
+  },
+  "files": [
+    "main.cjs",
+    "preload.cjs",
+    "lib/**/*",
+    "build/app/**/*",
+    "package.json"
+  ],
+  "asar": false,
+  "npmRebuild": false,
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "icon.png",
+    "signExecutable": false
+  },
+  "electronLanguages": [
+    "en-US"
+  ],
+  "nsis": {
+    "artifactName": "LotCurrent-Setup-${version}.exe",
+    "oneClick": true,
+    "perMachine": false,
+    "runAfterFinish": true,
+    "createDesktopShortcut": true,
+    "deleteAppDataOnUninstall": false
+  }
+}

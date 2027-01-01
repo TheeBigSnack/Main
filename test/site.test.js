@@ -733,7 +733,7 @@ const TAKE_DOWN_RULE = /\bdown the same day\b|\bsame-day take-?downs?\b/gi;
 // "rescans on" counts only as "automatic rescans on" (a setting), never the verb ("Lot Current rescans on its
 // own"), and neither counts when it says the setting needs nothing from the person ("on by default").
 const RESCANS_ALLOWED = /\b(?:automatic rescans on|(?:automatic )?rescans allowed)\b(?! (?:its|their) own\b| by default\b)|\bif you allow it\b|\bonly if you allow\b|\bwebsites? (?:the person|you) allow(?:ed)?\b/i;
-const CHROME_OPEN = /\bChrome (?:is )?open\b/i;
+const CHROME_OPEN = /\bChrome (?:is )?open\b|\bwhile the app is open\b/i; // the Windows app (desktop/) keeps the same alarm for as long as its own window is open
 // the sentences of a page or a Markdown text that promise the rescan, with their rule wording taken out
 function rescanPromises(src, markdown) {
   const paragraphs = markdown

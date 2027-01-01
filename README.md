@@ -4,6 +4,21 @@ A Chrome extension for dealership salespeople. It reads your dealership website'
 
 **You click Publish. Lot Current never does.** It fills in the form and opens pages; a person publishes every post and every edit, and nothing is posted or edited in the background or while you're away. On its own, and only if you allow it, it re-reads your dealership's website every 3 hours while Chrome is open to keep your to-do count current and, while you are signed in to a Lot Current account, sends that rescan's results (your posted list, post records, to-do items and the scan's counts) to your dealership's account; it never touches Facebook then. Lot Current is not affiliated with Meta Platforms, Inc.; "Facebook" and "Marketplace" are used here only as the names of the places you post.
 
+## The Windows app
+
+![The Website screen: a dashboard with a gloved hand turning a key in the ignition](docs/images/desktop-ignition.png)
+
+![Lot Current's Windows app: a practice listing form filled in for a 2020 Ford F-150, with the left menu and the post panel](docs/images/desktop-listing-form.png)
+
+`desktop/` packages Lot Current as a Windows installer. Run it once; it installs for you alone (no administrator), and the app opens in its own window from then on: no Chrome, extension, Node or server to install. Paste the link to your dealership's used inventory page and turn the key: it reads the real lot, photos included. With automatic rescans on (as they are when you connect; Settings turns them off), it reads the website again every 3 hours while the app is open (a check that came due while it was closed runs at the next start). The link, scans and posted list are saved on that computer until you press Disconnect. Without a link it runs on a built-in practice dealership.
+
+The listing form is still a practice copy: the app never opens Facebook, so nothing is posted there. Only Dealer Inspire websites have been checked live; the other readers are untested on real sites, and a website may turn the app away: the pilot dealership's did (403) when it was tried from a data center on 2026-12-31. The app does not get round that. If the website asks who is visiting, its page is shown for you to answer; if it refuses, whoever runs the website has to allow it.
+
+- **Get it:** the `LotCurrent-windows` artifact of a green CI run (GitHub sign-in needed), or build it: `npm ci`, then in `desktop/` run `npm ci` and `npm run dist:win`. It is not signed, so Windows may show "Windows protected your PC": More info, then Run anyway.
+- **How it works:** an Electron window serves the bundled pages from the computer itself and refuses other network requests; the dealership's website opens in a separate hidden page where only the extension's own readers run, and Meta's servers are blocked in both (`desktop/lib/guard.cjs`, `desktop/lib/website.cjs`). The posting logic is the extension's own; `desktop/ui/` arranges it as an application, and `desktop/scripts/wording.mjs` gives the copies the app's own words.
+- **How it is checked:** `demo/drive.mjs` walks the whole flow on both practice dealerships and counts every click on Publish, Update, Mark as sold and Delete, so a click the person did not make fails it. CI runs it in the window and again in the packaged file, on Windows.
+- **Record a demo:** [docs/desktop-recording.md](docs/desktop-recording.md).
+
 ## Install (each tester, about 2 minutes)
 
 1. Unzip the zip you were sent into a new folder that will stay put, like `Documents\Lot Current`. While the pilot runs without accounts that is `lot-current-extension-<version>-pilot.zip`, a copy with no sign-in: set-up has no Account step and Settings offers no sign-in. Otherwise it is `lot-current-extension-<version>.zip`. The zip holds the extension's files themselves (`manifest.json` and the rest), not a folder. Already installed from a folder with the old name? Keep using that folder: Chrome ties the extension's saved data to its folder, so renaming or moving it starts over empty.
@@ -106,7 +121,7 @@ To pass, at least two of them must say pre-owned, or one must and the car's page
 ## For development
 
 ```
-npm test              # 2152 unit tests, many on real records from the site (Node 22 or newer, no dependencies)
+npm test              # 2171 unit tests, many on real records from the site (Node 22 or newer, no dependencies)
 npm install           # Playwright, for the end-to-end tests
 npx playwright install chromium
 npm run test:e2e      # ten e2e flows against mock sites: popup/rescan, post, queue, wizard + background rescan, upkeep, standard vehicle data, DealerOn + Dealer.com, posting from the side panel, dealer-branding crop, and the manager view's sample page and CSV
@@ -115,6 +130,9 @@ npm run site-pages    # the website's pages, robots.txt, llms.txt (and sitemap.x
 npm run legal-pages   # the Terms, Privacy Policy and posting rules as site/legal/*/index.html from legal/*.md, plus the redirect stubs at the old addresses (--check: exit 1 when a page differs; legal/legal-status.json says draft)
 npm run favicons      # favicon.ico, favicon-32.png and apple-touch-icon.png from site/favicon.svg
 npm run social-images # the 1200x630 share image per page (site/social/) from site-src/social/template.html
+npm run test:live     # the app connected to a website: the link, the key, the first scan, the timed check, a restart, on a mock dealership
+npm run test:app      # the Windows app's page in Chromium: the whole practice walk, without Electron
+npm run test:desktop  # the same walk in the Electron window (needs npm ci in desktop/ too)
 npm run test:site     # every page of site/ in headless Chromium: no console error or warning, no failed request, title and canonical as generated
 npm run test:a11y     # accessibility: labels, names, contrast, a focus ring on every control the Tab key reaches (every page of the website, manager view, popup, side panel, the sandbox page)
 npm run test:sql      # the Supabase SQL checks on a local Postgres (PGHOST etc.; CI runs them on Postgres 16)

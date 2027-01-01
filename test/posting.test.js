@@ -61,7 +61,7 @@ const read = (rel) => stripComments(readFileSync(new URL(rel, import.meta.url), 
 // buttons Facebook draws around a listing, in the languages the form comes
 // in. A pattern that fits "Next", "Update" or "Publicar" would hand the fill
 // code one of those buttons.
-const FORM_MAP_KEYS = ['version', 'verifiedAgainstFacebook', 'createUrl', 'listingUrlPattern', 'afterPublishPatterns', 'yourListingsUrl', 'settleMs', 'recheckMs', 'fileInput', 'photoLimitDefault', 'photoLimitTextPatterns', 'fields', 'neverFill'];
+const FORM_MAP_KEYS = ['version', 'verifiedAgainstFacebook', 'createUrl', 'listingUrlPattern', 'afterPublishPatterns', 'yourListingsUrl', 'settleMs', 'recheckMs', 'pace', 'fileInput', 'photoLimitDefault', 'photoLimitTextPatterns', 'fields', 'neverFill'];
 const FIELD_KEYS = ['key', 'label', 'kind', 'name', 'options', 'optional'];
 const FIELD_KINDS = ['text', 'textarea', 'typeahead', 'choice', 'checkbox', 'either'];
 const LISTING_FIELDS = Object.keys(buildListingData({}).fields);
@@ -173,7 +173,8 @@ test('the form map holds only known keys and fields, and nothing in it fits Publ
 });
 
 test('the test hook can only move addresses and timings, never the fields the fill code may touch', () => {
-  assert.deepEqual([...DEV_OVERRIDE_KEYS], ['createUrl', 'listingUrlPattern', 'afterPublishPatterns', 'yourListingsUrl', 'settleMs', 'recheckMs']);
+  assert.deepEqual([...DEV_OVERRIDE_KEYS], ['createUrl', 'listingUrlPattern', 'afterPublishPatterns', 'yourListingsUrl', 'settleMs', 'recheckMs', 'pace']);
+  assert.equal(FORM_MAP.pace, 1, 'the live form gets every wait in full: only a practice form is filled faster');
   const hostile = { createUrl: 'http://127.0.0.1:1/create', fields: [{ key: 'publish', label: 'Publish', kind: 'choice', name: ['^publish'] }], neverFill: [], fileInput: 'button', settleMs: 1 };
   const map = applyOverrides(FORM_MAP, hostile);
   assert.equal(map.createUrl, 'http://127.0.0.1:1/create');

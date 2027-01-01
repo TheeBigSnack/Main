@@ -20,22 +20,54 @@
 import { chromium } from 'playwright';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { startServer } from './serve.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const shots = join(root, 'demo/screenshots');
 mkdirSync(shots, { recursive: true });
-const shot = (page, name, opts = {}) => page.screenshot({ path: join(shots, name), ...opts });
+// each picture is also a check of the words on it, in the application (checkWords below)
+const shot = async (page, name, opts = {}) => {
+  await page.screenshot({ path: join(shots, name), ...opts });
+  if (name !== 'drive-failure.png') await checkWords(name);
+};
 
 const DEFAULT_CHROME = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
 const executablePath = process.env.LOTSYNC_CHROME || (existsSync(DEFAULT_CHROME) ? DEFAULT_CHROME : undefined);
 
-const server = await startServer({ port: 0 });
-const url = `http://127.0.0.1:${server.address().port}/demo/`;
-const browser = await chromium.launch({ executablePath, headless: true });
-const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+// LOT_CURRENT_DESKTOP=<the desktop/ folder> runs this same walk inside the desktop
+// window (desktop/main.cjs), which serves the bundled copy of the sandbox,
+// instead of a Chromium tab on the repository's copy. Everything else is the same.
+// LOT_CURRENT_APP=<a bundle, desktop/build/app> runs it on the application page
+// in Chromium, for a computer without Electron. LOT_CURRENT_CDP=<address> runs
+// it in an application already open with --remote-debugging-port, which is how
+// the packaged .exe is checked.
+const desktopDir = process.env.LOT_CURRENT_DESKTOP || '';
+const appDir = process.env.LOT_CURRENT_APP || '';
+const cdp = process.env.LOT_CURRENT_CDP || '';
+const inApp = Boolean(desktopDir || appDir || cdp);
+let server = null;
+let url;
+let page;
+let browser;
+if (desktopDir) {
+  const { launchDesktop } = await import(pathToFileURL(join(desktopDir, 'scripts', 'launch.mjs')).href);
+  const desktop = await launchDesktop(desktopDir);
+  url = desktop.url;
+  page = desktop.page;
+  browser = { close: () => desktop.app.close() };
+} else if (cdp) {
+  browser = await chromium.connectOverCDP(cdp);
+  page = browser.contexts()[0].pages().find((p) => /\/demo\/app\.html/.test(p.url()));
+  assert.ok(page, 'the application window is open');
+  url = page.url();
+} else {
+  server = await startServer({ port: 0, ...(appDir ? { root: appDir } : {}) });
+  url = `http://127.0.0.1:${server.address().port}/demo/${appDir ? 'app.html' : ''}`;
+  browser = await chromium.launch({ executablePath, headless: true });
+  page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+}
 
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -66,6 +98,33 @@ async function openPopup() {
   if (await page.locator('#popupHost').isHidden()) await page.click('#lotSyncButton');
   await page.locator('#popupHost').waitFor({ state: 'visible' });
 }
+// In the popup every view is a tab. In the application they are in the left menu, and the ones that sort the lot are a row on its Inventory screen.
+async function openView(name) {
+  const inMenu = ['todo', 'mine', 'pilot'].includes(name);
+  if (inApp) await page.click(`[data-go="${inMenu ? name : 'ready'}"]`);
+  if (!inApp || !inMenu) await popupTab(name).click();
+}
+// The scenario switch, the rescan, the website choice and Reset sit in the application's Practice controls menu.
+async function practice(act) {
+  if (inApp) await page.click('#practice > summary');
+  await act();
+}
+// what the application calls the side panel
+const PANEL = inApp ? /post panel/i : /side panel/i;
+// No screen of the application talks about a browser. Read from what is on the screen, after every step that draws one.
+const BROWSER_WORDS = /\b(popup|side panel|toolbar|chrome|extension|browser|127\.0\.0\.1|https?:\/\/)/i;
+async function checkWords(where) {
+  if (!inApp) return;
+  const seen = [['window', await page.evaluate(() => document.body.innerText)]];
+  for (const id of ['#popupFrame', '#panelFrame', 'iframe.tab.active']) {
+    const frame = await (await page.$(id)).contentFrame();
+    seen.push([id, await frame.evaluate(() => document.body.innerText)]);
+  }
+  for (const [part, words] of seen) {
+    const hit = BROWSER_WORDS.exec(words);
+    assert.equal(hit && words.slice(Math.max(0, hit.index - 60), hit.index + 60), null, `${where}, ${part}: browser wording on the screen`);
+  }
+}
 const publishClicks = () => page.evaluate(() => Number(sessionStorage.getItem('lotSyncSandbox.publishClicks') || 0));
 // every button only a person clicks on the sample Marketplace, as counted there (demo/marketplace/marketplace.js)
 const clicks = () => page.evaluate(() => Object.fromEntries(['publish', 'update', 'markSold', 'delete'].map((k) => [k, Number(sessionStorage.getItem(`lotSyncSandbox.${k}Clicks`) || 0)])));
@@ -75,6 +134,10 @@ const text = (loc) => loc.textContent();
 
 try {
   await page.goto(url);
+  if (inApp) { // the app opens on the Website screen; this walk is the practice dealership's
+    await page.waitForSelector('body[data-wired]');
+    await page.click('#usePractice');
+  }
   await waitReady();
   assert.match(await text(page.locator('#banner')), /Sandbox with sample data\. Nothing here is Facebook or a real dealership\./);
   assert.match(await text(page.locator('#url')), /\/demo\/site\/index\.html$/);
@@ -89,12 +152,12 @@ try {
   assert.equal(await text(popupTab('notReady').locator('.count')), '2');
   assert.equal(await text(popupTab('otherStores').locator('.count')), '1');
   assert.equal(await text(popupTab('review').locator('.count')), '1');
-  await popupTab('review').click();
+  await openView('review');
   const review = await text(popup.locator('.panel'));
   assert.match(review, /Mazda CX-5[\s\S]*0 miles/);
   // the website's two new cars never enter the scan at all: the inventory request asks for used and certified used only
   assert.doesNotMatch(review, /Explorer|Camry/);
-  await popupTab('ready').click();
+  await openView('ready');
   // newest on the lot first (the sample lot's in-stock dates: F-150 2 days, Grand Cherokee 5, RAV4 12, Civic 25), the two within the 7-day window marked New
   const readyRows = popup.locator('.rows .row');
   assert.deepEqual(await readyRows.locator('.name').allTextContents(), ['2020 Ford F-150 XLT', '2022 Jeep Grand Cherokee Laredo', '2021 Toyota RAV4 XLE', '2019 Honda Civic EX']);
@@ -109,7 +172,7 @@ try {
 
   // ---- 2. Post the F-150: the side panel re-checks it and writes the description ----
   await popup.locator(`button[data-action="openPost"][data-vin="${F150}"]`).click();
-  await popup.locator('#status').filter({ hasText: /side panel/i }).waitFor();
+  await popup.locator('#status').filter({ hasText: PANEL }).waitFor();
   await panel.locator('#openForm').waitFor({ timeout: 20000 });
   const car = await text(panel.locator('#vehicle'));
   assert.match(car, /2020 Ford F-150 XLT/);
@@ -169,6 +232,11 @@ try {
   assert.equal(await publishClicks(), 0, 'the extension must not publish');
   await shot(page, 'drive-04-form-filled.png', { fullPage: true });
 
+  if (inApp) { // the inventory reads the practice website's tab, so only the other tabs can be closed
+    assert.equal(await page.locator('.tabbtn[data-tab="1"] .x').isVisible(), false);
+    assert.equal(await page.locator('.tabbtn[data-tab="2"] .x').isVisible(), true);
+  }
+
   // ---- 4. The person clicks Publish; the panel notices the listing page; the post is recorded ----
   await tab(2).locator('#publish').click();
   await panel.locator('#detected').waitFor({ timeout: 15000 });
@@ -184,14 +252,14 @@ try {
   // ---- 5. My listings and the Numbers tab (view id 'pilot') ----
   await openPopup();
   assert.equal(await text(popupTab('mine').locator('.count')), '1');
-  await popupTab('mine').click();
+  await openView('mine');
   const mine = await text(popup.locator('.panel'));
   assert.match(mine, /2020 Ford F-150 XLT[\s\S]*Listed \$32,995/);
   assert.equal(await popup.locator(`.panel a[href="${listingUrl}"]`).count(), 1, 'the listing link is kept');
   await shot(page, 'drive-06-my-listings.png');
-  await popupTab('ready').click();
+  await openView('ready');
   assert.match(await text(popup.locator('.rows')), /2020 Ford F-150 XLT[\s\S]*Posted ✓/);
-  await popupTab('pilot').click();
+  await openView('pilot');
   const pilot1 = await text(popup.locator('.panel'));
   assert.match(pilot1, /Posted through Lot Current\s*1\b/);
   assert.match(pilot1, /Every field filled every time/);
@@ -199,7 +267,7 @@ try {
 
   // ---- 6. A queue of two: the panel opens each form by itself; the person publishes the first and skips the second ----
   // The queue takes the ticked cars in the order shown: longest on the lot puts the Civic (25 days) before the RAV4 (12).
-  await popupTab('ready').click();
+  await openView('ready');
   await popup.locator('#readySort').selectOption('longest');
   await popup.locator('.rows .row').first().filter({ hasText: 'Civic' }).waitFor();
   assert.deepEqual(await popup.locator('.rows .name').allTextContents(), ['2019 Honda Civic EX', '2021 Toyota RAV4 XLE', '2022 Jeep Grand Cherokee Laredo', '2020 Ford F-150 XLT'], 'longest on the lot first');
@@ -229,11 +297,11 @@ try {
   await shot(page, 'drive-09-queue-done.png');
   await openPopup();
   assert.equal(await text(popupTab('mine').locator('.count')), '2');
-  await popupTab('ready').click();
+  await openView('ready');
   await popup.locator('button[data-action="clearQueue"]').click();
 
   // ---- 7. Day 2: the website sells the F-150 and drops the Civic's price; the rescan lists both ----
-  await page.click('#day2');
+  await practice(() => page.click('#day2'));
   assert.match(await text(page.locator('#scenario')), /the 2020 Ford F-150 XLT sold, the 2019 Honda Civic EX dropped \$1,000/);
   await tab(1).locator('[id="5XYSAMPL2ME000011"]').waitFor(); // the arrival's card on the sample website
   assert.equal(await tab(1).locator(`[id="${F150}"]`).count(), 0, 'the sold car is off the website');
@@ -275,11 +343,11 @@ try {
   await panel.locator('#upkeepClose').click();
   await openPopup();
   assert.equal(await text(popupTab('todo').locator('.count')), '1');
-  await popupTab('mine').click();
+  await openView('mine');
   assert.match(await text(popup.locator('.panel')), /2019 Honda Civic EX[\s\S]*Listed \$18,995/);
 
   // ---- 9. Take the sold car down: the person clicks Mark as sold, Lot Current notices ----
-  await popupTab('todo').click();
+  await openView('todo');
   await popup.locator('button[data-action="upkeep"][data-kind="takeDown"]').click();
   const sold = await tabFrame(6);
   await panel.locator('#takeDownWaiting').waitFor({ timeout: 20000 });
@@ -299,7 +367,7 @@ try {
   assert.equal(await text(popupTab('todo').locator('.count')), '0');
   assert.equal(await text(popupTab('mine').locator('.count')), '1');
   await page.waitForFunction(() => document.getElementById('badge').hidden, null, { timeout: 5000 });
-  await popupTab('pilot').click();
+  await openView('pilot');
   const pilot2 = await text(popup.locator('.panel'));
   assert.match(pilot2, /Posted through Lot Current\s*2\b/);
   assert.match(pilot2, /Sold cars to take down\s*1\b/);
@@ -307,15 +375,22 @@ try {
   await shot(page, 'drive-13-pilot-day2.png', { fullPage: true });
 
   // ---- 10. The background rescan (what the 3-hour alarm sends), from the top bar ----
-  await page.click('#rescanNow');
+  await practice(() => page.click('#rescanNow'));
   await page.locator('#rescanStatus').filter({ hasText: /Background rescan done/ }).waitFor({ timeout: 20000 });
   assert.match(await text(page.locator('#rescanStatus')), /8 used cars read, 0 to-do items/);
   assert.equal(await publishClicks(), 2, 'still only the person\'s two clicks');
   assert.deepEqual(await clicks(), { publish: 2, update: 1, markSold: 1, delete: 0 }, "still only the person's clicks");
   assert.deepEqual([(await storedListing(F150)).deleted, (await storedListing(CIVIC)).sold, (await storedListing(CIVIC)).deleted], [false, false, false], 'nothing else changed on the sample listings');
 
+  if (inApp) {
+    await page.click('[data-go="settings"]');
+    await popup.locator('.settings').first().waitFor();
+    await shot(page, 'drive-13b-settings.png');
+    assert.match(await text(popup.locator('.panel')), /practice dealership is rescanned only from Practice controls/, 'Settings says the practice dealership has no timer');
+  }
+
   // ---- 11. Reset: everything back to the start ----
-  await page.click('#reset');
+  await practice(() => page.click('#reset'));
   await page.waitForFunction(() => document.querySelectorAll('iframe.tab').length === 1, null, { timeout: 20000 });
   await waitReady();
   assert.equal(await text(popup.locator('#scan')), 'Scan website');
@@ -326,7 +401,7 @@ try {
   await shot(page, 'drive-14-reset.png');
 
   // ---- 12. The other sample website: standard vehicle data on each car's own page ----
-  await page.selectOption('#siteChoice', 'standard');
+  await practice(() => page.selectOption('#siteChoice', 'standard'));
   await page.locator('#siteNote').filter({ hasText: /the sandbox was reset/ }).waitFor({ timeout: 30000 });
   await waitReady();
   assert.match(await text(page.locator('#siteNote')), /Both sample websites share this page's address/);
@@ -344,20 +419,20 @@ try {
   assert.equal(await text(popupTab('ready').locator('.count')), '6');
   assert.equal(await text(popupTab('notReady').locator('.count')), '2');
   assert.equal(await text(popupTab('review').locator('.count')), trailerKept ? '2' : '1');
-  await popupTab('ready').click();
+  await openView('ready');
   const stdReady = await text(popup.locator('.rows'));
   for (const name of ['2018 Ford Escape SE', '2019 Ford F-150 XLT', '2019 Honda Civic EX', '2020 Honda Accord Sport', '2021 Kia Sorento LX', '2022 Toyota RAV4 XLE']) assert.ok(stdReady.includes(name), `${name} is ready to post`);
   assert.doesNotMatch(stdReady, /Malibu|Trailer|Telluride|Outback/);
-  await popupTab('notReady').click();
+  await openView('notReady');
   const stdNotReady = await text(popup.locator('.panel'));
   assert.match(stdNotReady, /2017 Chevrolet Malibu LT[\s\S]*No price on the website/);
   assert.doesNotMatch(stdNotReady, /14,995/, 'the markup price the page does not show is never used');
   await shot(page, 'drive-15-standard-scanned.png');
 
   // ---- 13. Post the Civic from its own page; the person publishes ----
-  await popupTab('ready').click();
+  await openView('ready');
   await popup.locator(`button[data-action="openPost"][data-vin="${STD_CIVIC}"]`).click();
-  await popup.locator('#status').filter({ hasText: /side panel/i }).waitFor();
+  await popup.locator('#status').filter({ hasText: PANEL }).waitFor();
   await panel.locator('#openForm').waitFor({ timeout: 20000 });
   assert.match(await text(panel.locator('#vehicle')), /2019 Honda Civic EX[\s\S]*\$19,995/);
   const stdDraft = await panel.locator('#description').inputValue();
@@ -403,25 +478,25 @@ try {
     return pattern;
   });
   await panel.locator('button[data-post-vin="1FMSAMPL5JU000205"]').click(); // Post on the Escape
-  await panel.locator('#status').filter({ hasText: /Not allowed, so Lot Current can't read .* from the side panel/ }).waitFor();
+  await panel.locator('#status').filter({ hasText: inApp ? /Not allowed, so Lot Current can't read the website from the post panel/ : /Not allowed, so Lot Current can't read .* from the side panel/ }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.__lotSyncHub.permissionRequests), [[sitePattern]], 'asked for the website only, from the click');
   assert.equal(await panel.locator('#panelReady').count(), 1, 'nothing was started');
   await page.evaluate(() => { window.__lotSyncHub.permissionAnswer = true; }); // this time the person allows it
   await panel.locator('#panelRescan').click();
-  await panel.locator('#status').filter({ hasText: /^Rescanned \S+: \d+ used cars?\./ }).waitFor({ timeout: 30000 });
+  await panel.locator('#status').filter({ hasText: inApp ? /^Rescanned the website: \d+ used cars?\./ : /^Rescanned \S+: \d+ used cars?\./ }).waitFor({ timeout: 30000 });
   assert.deepEqual(await page.evaluate(() => window.__lotSyncHub.permissionRequests), [[sitePattern], [sitePattern]]);
   assert.match(await text(panel.locator('#panelMeta')), /5 ready to post/);
   await shot(page, 'drive-16b-panel-list.png');
 
   // ---- 14. The Accord was listed by hand: Mark posted ----
   await openPopup();
-  await popupTab('ready').click();
+  await openView('ready');
   await popup.locator(`button[data-action="post"][data-vin="${STD_ACCORD}"]`).click();
   await popup.locator(`button[data-action="markBefore"][data-vin="${STD_ACCORD}"]`).click(); // listed before today
   await popup.locator(`button[data-action="unpost"][data-vin="${STD_ACCORD}"]`).waitFor();
 
   // ---- 15. Day 2: the older listing sells (its page is gone), the newer one drops its price ----
-  await page.click('#day2');
+  await practice(() => page.click('#day2'));
   assert.match(await text(page.locator('#scenario')), /the 2019 Honda Civic EX sold, the 2020 Honda Accord Sport dropped \$1,000, the 2016 Jeep Wrangler Sport got photos, and a 2021 Hyundai Tucson SEL arrived/);
   await openPopup();
   await popup.locator('#scan').click();
@@ -438,17 +513,17 @@ try {
   await shot(page, 'drive-17-standard-day2-todo.png', { fullPage: true });
 
   // ---- 16. The background rescan reads the pages from the service worker ----
-  await page.click('#rescanNow');
+  await practice(() => page.click('#rescanNow'));
   await page.locator('#rescanStatus').filter({ hasText: /Background rescan done/ }).waitFor({ timeout: 30000 });
   assert.match(await text(page.locator('#rescanStatus')), new RegExp(`${trailerKept ? 10 : 9} used cars read, 2 to-do items`));
   assert.equal(await publishClicks(), 1, "still only the person's one click");
   assert.deepEqual(await clicks(), { publish: 1, update: 0, markSold: 0, delete: 0 }, "still only the person's one click");
 
   // ---- 17. Reset keeps the chosen website; switching back starts over on the first one ----
-  await page.click('#reset');
+  await practice(() => page.click('#reset'));
   await waitReady();
   assert.match(await text(page.locator('#url')), /\/demo\/site-standard\/index\.html#\/used-vehicles\/$/);
-  await page.selectOption('#siteChoice', 'service');
+  await practice(() => page.selectOption('#siteChoice', 'service'));
   await page.locator('#siteNote').filter({ hasText: /Now showing Example Motors/ }).waitFor({ timeout: 30000 });
   await waitReady();
   assert.match(await text(page.locator('#url')), /\/demo\/site\/index\.html$/);
@@ -466,5 +541,5 @@ try {
   throw e;
 } finally {
   await browser.close();
-  server.close();
+  if (server) server.close();
 }

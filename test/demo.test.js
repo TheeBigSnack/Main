@@ -441,3 +441,23 @@ test('the sample Marketplace counts clicks on Publish, Update, Mark as sold and 
   assert.match(drive, /clicks\(\), \{ publish: 2, update: 0, markSold: 0, delete: 0 \}, 'the extension clicked nothing on the listing'\);[\s\S]*#update'\)\.click\(\); \/\/ the person saves[\s\S]*clicks\(\), \{ publish: 2, update: 1, markSold: 0, delete: 0 \}/);
   assert.match(drive, /clicks\(\), \{ publish: 2, update: 1, markSold: 0, delete: 0 \}, 'the extension clicked neither Mark as sold nor Delete'\);[\s\S]*Mark as sold'\)\.click\(\); \/\/ the person[\s\S]*clicks\(\), \{ publish: 2, update: 1, markSold: 1, delete: 0 \}/);
 });
+
+test('the shim fires an alarm only when it is told to, sets a repeating one again and drops a single one', async () => {
+  const ctx = { window: {}, setTimeout, structuredClone, URL, console };
+  vm.runInNewContext(read('demo/chrome-shim.js'), ctx);
+  const Shim = ctx.window.LotSyncShim;
+  const hub = Shim.createHub({ manifest: { permissions: [] } });
+  const chrome = Shim.createChrome(hub, null);
+  const fired = [];
+  chrome.alarms.onAlarm.addListener((a) => fired.push(a.name));
+  await chrome.alarms.create('often', { delayInMinutes: 180, periodInMinutes: 180 });
+  await chrome.alarms.create('once', { delayInMinutes: 1 });
+  const now = Date.now();
+  hub.fireDueAlarms(now);
+  hub.fireDueAlarms(now + 2 * 60000);
+  hub.fireDueAlarms(now + 181 * 60000);
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual(fired, ['once', 'often']);
+  assert.equal(await chrome.alarms.get('once'), null);
+  assert.equal((await chrome.alarms.get('often')).scheduledTime, now + 361 * 60000);
+});

@@ -65,14 +65,15 @@ fetch(${JSON.stringify(first)}).then((r) => r.json()).then((data) => {
 </script></body></html>`;
 }
 
-export function startMockPlatformSite(kind, port = 0) {
+// `cars` and `perPage` are another lot and page size, for a test of a large one.
+export function startMockPlatformSite(kind, port = 0, cars = PLATFORM_LOT, perPage = PER_PAGE) {
   let scenario = 'day1';
   const requests = [];
   const lot = () => {
-    if (scenario !== 'day2') return PLATFORM_LOT;
-    return PLATFORM_LOT.slice(1).map((c, i) => (i === 0 ? { ...c, base: c.base - 1000 } : c));
+    if (scenario !== 'day2') return cars;
+    return cars.slice(1).map((c, i) => (i === 0 ? { ...c, base: c.base - 1000 } : c));
   };
-  const sold = () => (scenario === 'day2' ? PLATFORM_LOT[0] : null);
+  const sold = () => (scenario === 'day2' ? cars[0] : null);
   const pathOf = kind === 'dealerOn' ? dealerOnPath : dealerComPath;
 
   const server = http.createServer((req, res) => {
@@ -93,19 +94,19 @@ export function startMockPlatformSite(kind, port = 0) {
     }
     if (url.pathname === LIST_PATHS[kind]) return send(200, 'text/html; charset=utf-8', listPage(kind, req.headers.host));
     if (url.pathname === API[kind]) {
-      const cars = lot();
+      const list = lot();
       if (kind === 'dealerOn') {
         const page = Number(url.searchParams.get('pt') || 1);
-        const slice = cars.slice((page - 1) * PER_PAGE, page * PER_PAGE);
-        return send(200, 'application/json; charset=utf-8', JSON.stringify({ DisplayCards: slice.map((c) => dealerOnCard(c, { dealer: DEALER_NAMES.dealerOn })), Paging: { PaginationDataModel: { TotalCount: cars.length, PageNumber: page } } }));
+        const slice = list.slice((page - 1) * perPage, page * perPage);
+        return send(200, 'application/json; charset=utf-8', JSON.stringify({ DisplayCards: slice.map((c) => dealerOnCard(c, { dealer: DEALER_NAMES.dealerOn })), Paging: { PaginationDataModel: { TotalCount: list.length, PageNumber: page } } }));
       }
       const start = Number(url.searchParams.get('start') || 0);
-      const records = cars.slice(start, start + PER_PAGE).map((c) => {
+      const records = list.slice(start, start + perPage).map((c) => {
         const r = dealerComRecord(c, { dealer: DEALER_NAMES.dealerCom });
         // the photos on the website itself: the test extension can reach nothing else
         return { ...r, images: r.images.map((img, n) => ({ ...img, uri: `${origin}/pictures/${c.vin.toLowerCase()}-${n + 1}.png` })) };
       });
-      return send(200, 'application/json; charset=utf-8', JSON.stringify({ pageInfo: { totalCount: cars.length, pageSize: PER_PAGE, pageStart: start }, inventory: records }));
+      return send(200, 'application/json; charset=utf-8', JSON.stringify({ pageInfo: { totalCount: list.length, pageSize: perPage, pageStart: start }, inventory: records }));
     }
     const gone = sold();
     if (gone && url.pathname === pathOf(gone)) return send(kind === 'dealerOn' ? 404 : 410, 'text/html', '<h1>This vehicle is no longer available</h1>');

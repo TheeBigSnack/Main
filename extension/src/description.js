@@ -3,12 +3,12 @@
 // car-specific text to draw on. The template writer never copies any of it
 // (rewriteTemplate.js); the checks read all of it as the website's own words.
 //
-// Verified directly against ronlewischryslerdodgejeepramwaynesburg.com on
+// Verified directly against the pilot dealer's website on
 // 2026-09-26 by reading the search service's `description` field for several
 // real cars and comparing it to the vehicle detail page (they match). On
 // this site the field mixes three things:
 //   1. A pricing/legal disclaimer paragraph that repeats on almost every car
-//      ("Ron Lewis Real Price includes all costs...").
+//      ("[Dealer] Real Price includes all costs...").
 //   2. On cars nobody has written up yet: a "CARFAX One-Owner." / "Recent
 //      Arrival!" prefix followed by a raw, comma-separated equipment dump
 //      pulled straight from the options list (e.g. the 2021 Ram 1500 TRX and
